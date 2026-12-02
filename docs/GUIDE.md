@@ -64,6 +64,46 @@ A `Status` outside `DefaultStatus` and `Statuses` is logged and answered with a 
 
 Responses are not validated, with one exception: `enum`. A response field with an `enum` is checked when it is written, and a value outside the list is logged and answered with a 500, so that generated clients can rely on the list (TypeScript unions, Dart enums). Any other rule or a `default` in a response type panics at registration; rules that reach a response through a struct shared by embedding are left out of the response schema, except `enum`.
 
+### Server-sent events
+
+A `rally.Stream[T]` body sends [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html), which a browser reads with `EventSource`. rally calls the stream after the handler returns. Each `send` writes one event and flushes it: the JSON of `Data` on a `data` line, and `ID` and `Name` as the `id` and `event` fields when they are set.
+
+```go
+type Token struct {
+	Text string `json:"text"`
+}
+
+func chat(ctx context.Context, in *ChatInput) (*struct{ Body rally.Stream[Token] }, error) {
+	reply, err := model.Start(ctx, in.Body.Prompt) // an error here is a normal error response
+	if err != nil {
+		return nil, err
+	}
+	return &struct{ Body rally.Stream[Token] }{func(send func(rally.Event[Token]) error) error {
+		defer reply.Close()
+		for reply.Next() {
+			if err := send(rally.Event[Token]{Data: Token{reply.Text()}}); err != nil {
+				return err // the client is gone, or the event was refused
+			}
+		}
+		return reply.Err() // nil ends the stream; an error cuts it
+	}}, nil
+}
+```
+
+```console
+$ curl -N localhost:8888/chat --json '{"prompt": "Hi"}'
+data: {"text":"Hello"}
+
+data: {"text":" there"}
+
+```
+
+- **Status:** a stream is sent with 200, the only status an `EventSource` accepts. `Statuses` can add 204, which tells it to stop reconnecting.
+- **Errors:** once the first byte is sent, an error can no longer be a problem response. A stream that returns an error, panics or sends an invalid event (an `ID` or `Name` with a line break, a `Data` outside its `enum`) is logged and its connection is cut, so the client sees a failed stream, not a complete one.
+- **Timeouts:** `Server.WriteTimeout` applies to each event, not to the whole stream. A client that stops reading is cut off after it. A client that leaves makes `send` return an error.
+- **`HEAD`** gets the headers without running the stream.
+- **The document** describes each event with an `itemSchema`: `data` is JSON whose `contentSchema` is the schema of `T`.
+
 ## One type per direction
 
 A struct type, nested ones included, is used in request bodies or in response bodies, never both. A client can only send what the request type declares (no `id` or `role` sneaks in), and a response only contains what the response type declares (no `password` leaks).
@@ -198,9 +238,9 @@ A middleware passes values to handlers through the request context (`r.WithConte
 
 **CORS.** rally answers `OPTIONS` itself from the pattern `/`, which group middlewares do not wrap: wrap the whole mux, `http.ListenAndServe(addr, cors(mux))`.
 
-**Timeouts.** rally limits body sizes but sets no deadlines: configure `ReadHeaderTimeout`, `ReadTimeout` and `WriteTimeout` on the `http.Server`.
+**Timeouts.** rally limits body sizes but sets no deadlines: configure `ReadHeaderTimeout`, `ReadTimeout` and `WriteTimeout` on the `http.Server`. A [stream](#server-sent-events) applies `WriteTimeout` to each event.
 
-**Uploads, downloads, streaming.** rally handles JSON only. Register other routes on the same mux; they take precedence over rally's `/` fallback but are not in the document, and `api.WriteError` keeps their errors in the same format:
+**Uploads, downloads, WebSockets.** rally handles JSON and server-sent events only. Register other routes on the same mux; they take precedence over rally's `/` fallback but are not in the document, and `api.WriteError` keeps their errors in the same format:
 
 ```go
 mux.HandleFunc("POST /files", func(w http.ResponseWriter, r *http.Request) { /* multipart */ })
@@ -224,7 +264,7 @@ root.Handle("/admin/", http.StripPrefix("/admin", admin))
 rally is built for JSON APIs. It does not support:
 
 - routers other than `http.ServeMux`, and several APIs on one mux;
-- bodies other than JSON (forms, multipart, raw bytes), streaming responses, Server-Sent Events, WebSockets (see [Recipes](#recipes));
+- bodies other than JSON (forms, multipart, raw bytes), streaming responses other than server-sent events (downloads, JSON Lines), WebSockets (see [Recipes](#recipes));
 - free-form JSON (`any`, `map[string]any`, `json.RawMessage`), `oneOf`/`anyOf`, custom `MarshalJSON`;
 - repeated response headers other than `Set-Cookie`: use a middleware;
 - `format`, `nullable`, `const` (use `enum`), `readOnly`, `writeOnly`, per-field `deprecated`;

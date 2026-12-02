@@ -147,7 +147,8 @@ type requestBody struct {
 }
 
 type mediaType struct {
-	Schema *schema `json:"schema"`
+	Schema     *schema `json:"schema,omitempty"`
+	ItemSchema *schema `json:"itemSchema,omitempty"`
 }
 
 type response struct {
@@ -188,6 +189,8 @@ type schema struct {
 	MinProperties        *int               `json:"minProperties,omitempty"`
 	MaxProperties        *int               `json:"maxProperties,omitempty"`
 	AnyOf                []*schema          `json:"anyOf,omitempty"`
+	ContentMediaType     string             `json:"contentMediaType,omitempty"`
+	ContentSchema        *schema            `json:"contentSchema,omitempty"`
 
 	propertyOrder []string
 }

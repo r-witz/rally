@@ -17,6 +17,7 @@ How rally works, for contributors. The [README](../README.md) and the [guide](GU
 | `api.go` | `New`, `Config`, groups, the 404/405 fallback, the document and `/docs` handlers. |
 | `register.go` | `Register`, `Operation`, and `compile`, which turns an operation into its `plan` and its part of the document. |
 | `serve.go` | The request path: `ServeHTTP`, pooled state, `readInput`, `readBody`, `Accept` negotiation, `writeOutput`. |
+| `events.go` | Server-sent events: `Stream`, `Event`, the event writer, failed streams. |
 | `model.go` | Type kinds, JSON fields of a struct, tag checking (allowed, unsupported, misspelled). |
 | `params.go` | Path, query, header and cookie parameters: query and cookie parsing, binders, setters. |
 | `validate.go` | Rules parsed from tags, satisfiability checks, the scalar setters shared by parameters and JSON. |
