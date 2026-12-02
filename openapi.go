@@ -3,6 +3,7 @@ package rally
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 )
 
 // Info is the info object of the OpenAPI document. Fields follow the OpenAPI 3.2 object of the same name.
@@ -86,14 +87,14 @@ type OAuthFlow struct {
 }
 
 type document struct {
-	OpenAPI      string                       `json:"openapi"`
-	Info         Info                         `json:"info"`
-	Servers      []*Server                    `json:"servers,omitempty"`
-	Paths        map[string]map[string]*opDoc `json:"paths"`
-	Components   components                   `json:"components"`
-	Security     []map[string][]string        `json:"security,omitempty"`
-	Tags         []*Tag                       `json:"tags,omitempty"`
-	ExternalDocs *ExternalDocs                `json:"externalDocs,omitempty"`
+	OpenAPI      string                `json:"openapi"`
+	Info         Info                  `json:"info"`
+	Servers      []*Server             `json:"servers,omitempty"`
+	Paths        map[string]pathItem   `json:"paths"`
+	Components   components            `json:"components"`
+	Security     []map[string][]string `json:"security,omitempty"`
+	Tags         []*Tag                `json:"tags,omitempty"`
+	ExternalDocs *ExternalDocs         `json:"externalDocs,omitempty"`
 }
 
 type components struct {
@@ -111,6 +112,24 @@ type opDoc struct {
 	Responses   map[string]*response  `json:"responses"`
 	Deprecated  bool                  `json:"deprecated,omitempty"`
 	Security    []map[string][]string `json:"security,omitzero"`
+}
+
+type pathItem map[string]*opDoc
+
+func (p pathItem) MarshalJSON() ([]byte, error) {
+	item := map[string]any{}
+	extra := map[string]*opDoc{}
+	for method, op := range p {
+		if slices.Contains(docMethods, method) {
+			item[method] = op
+		} else {
+			extra[method] = op
+		}
+	}
+	if len(extra) > 0 {
+		item["additionalOperations"] = extra
+	}
+	return json.Marshal(item)
 }
 
 type param struct {

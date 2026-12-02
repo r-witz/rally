@@ -111,7 +111,7 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 | 7.1 | A path that exists with other methods gets a 405 with the complete `Allow` list. | RFC 9110 §15.5.6 (MUST send Allow) | R | `TestProtocol`, `TestUnknownRoutes` | ✅ |
 | 7.2 | `HEAD` is served for every `GET`, without a body. | RFC 9110 §9.1, §9.3.2 | R | `TestProtocol` | ✅ |
 | 7.3 | `OPTIONS` on an existing path gets a 204 with `Allow`; CORS preflights are left to a middleware wrapping the mux. | RFC 9110 §9.3.7 (servers need not implement OPTIONS; when they do, they SHOULD send Allow) | S | `TestProtocol`, `TestUnknownRoutes` | ✅ |
-| 7.4 | `QUERY` operations are documented under the `query` field of their path. Methods without a field of their own (`additionalOperations`) panic unless the operation is hidden. | RFC 10008; OAS 3.2.1 Path Item Object (`query`) | R | `TestProtocol`, `TestRegistrationPanics` | ✅ |
+| 7.4 | Every method is documented: `QUERY` under the `query` field of its path, a method without a field of its own (`PURGE`, WebDAV methods...) under `additionalOperations`, keyed by the method. A method that is not a token panics. | RFC 10008; RFC 9110 §9.1 (a method is a token); OAS 3.2.1 Path Item Object (`query`, `additionalOperations`) | R | `TestProtocol`, `TestRegistrationPanics` | ✅ |
 | 7.5 | A path ending with `/` panics at registration (no redirect, no subtree). | rally policy; Go 1.26 redirects with 307 | P | `TestRegistrationPanics` | ✅ |
 
 ## 8. Responses
@@ -143,7 +143,7 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 | 10.4 | Each response sent validates against the documented response schema. | idem | R | `TestResponsesMatchDocument` | ✅ |
 | 10.5 | `description` documents a body field, a parameter or a response header; `example` gives one value, checked against the rules of its field at registration and written as JSON Schema `examples`. | JSON Schema Validation §9.1, §9.5; OAS 3.2.1 Parameter Object, Header Object | R | `TestDescriptionsExamplesAndResponseEnums`, `TestRegistrationPanics` | ✅ |
 
-**Note on 10.1.** OpenAPI 3.2 describes what 3.1 cannot: `QUERY` operations, cookies without percent-encoding (`style: cookie`) and event streams (`itemSchema`). The cost is tooling: on 2026-11-23, openapi-generator (all its generators, through swagger-parser), @apidevtools/swagger-parser and openapi-python-client refused any document whose version is 3.2, while Scalar, Swagger UI, Redoc, oapi-codegen, ogen, orval, hey-api, openapi-typescript and swagger_dart_code_generator accepted one. That test used 3.1 features only; generators have not been run on a document that uses 3.2 features.
+**Note on 10.1.** OpenAPI 3.2 describes what 3.1 cannot: `QUERY` and other methods without a field in 3.1, cookies without percent-encoding (`style: cookie`) and event streams (`itemSchema`). The cost is tooling: on 2026-11-23, openapi-generator (all its generators, through swagger-parser), @apidevtools/swagger-parser and openapi-python-client refused any document whose version is 3.2, while Scalar, Swagger UI, Redoc, oapi-codegen, ogen, orval, hey-api, openapi-typescript and swagger_dart_code_generator accepted one. That test used 3.1 features only; generators have not been run on a document that uses 3.2 features.
 
 ## 11. Registration (rally policy)
 
