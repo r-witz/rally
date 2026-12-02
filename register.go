@@ -118,7 +118,7 @@ type plan struct {
 
 var registration sync.Mutex
 
-var docMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+var docMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace", "query"}
 
 func (a *API) compile(op *Operation, in, out reflect.Type) *plan {
 	registration.Lock()
@@ -138,9 +138,12 @@ func (a *API) compile(op *Operation, in, out reflect.Type) *plan {
 	if prev, ok := a.operationIDs[op.OperationID]; ok {
 		panic(fmt.Errorf("rally: %s: OperationID %q is already used by %s", route, op.OperationID, prev))
 	}
+	if !isToken(op.Method) {
+		panic(fmt.Errorf("rally: %s: the method is not a token (RFC 9110 §9.1)", route))
+	}
 	method := strings.ToLower(op.Method)
-	if !op.Hidden && !slices.Contains(docMethods, method) {
-		panic(fmt.Errorf("rally: %s: OpenAPI cannot document the method %s, hide the operation", route, op.Method))
+	if !slices.Contains(docMethods, method) {
+		method = op.Method
 	}
 	if !op.Hidden && !strings.HasPrefix(op.Path, "/") {
 		panic(fmt.Errorf("rally: %s: OpenAPI cannot document a path that does not start with /, hide the operation", route))
@@ -187,7 +190,7 @@ func (a *API) compile(op *Operation, in, out reflect.Type) *plan {
 			panic(fmt.Errorf("rally: %s: OpenAPI documents it as %s %s, like operation %q", route, op.Method, path, other.OperationID))
 		}
 		if a.doc.Paths[path] == nil {
-			a.doc.Paths[path] = map[string]*opDoc{}
+			a.doc.Paths[path] = pathItem{}
 		}
 		a.doc.Paths[path][method] = doc
 		a.spec = nil

@@ -349,7 +349,7 @@ func TestCookies(t *testing.T) {
 		t.Errorf("HTTP/2, cookie split by the client: %s %s", resp.Proto, b)
 	}
 	p := api.doc.Paths["/me"]["get"].Parameters[0]
-	if p.In != "cookie" || p.Schema != nil || p.Content["text/plain"].Schema.Type != "string" || !p.Required {
+	if p.In != "cookie" || p.Style != "cookie" || p.Schema.Type != "string" || !p.Required {
 		t.Errorf("documented cookie: %+v", p)
 	}
 }

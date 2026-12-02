@@ -84,7 +84,7 @@ func New(mux *http.ServeMux, config Config) *API {
 	}
 	reg := newRegistry()
 	c := &apiCore{mux: mux, config: config, registry: reg, operationIDs: map[string]string{}, templates: map[string]string{}, doc: &document{
-		OpenAPI: "3.1.2", Info: config.Info, Servers: config.Servers, Paths: map[string]map[string]*opDoc{},
+		OpenAPI: "3.2.1", Info: config.Info, Servers: config.Servers, Paths: map[string]pathItem{},
 		Components: components{Schemas: reg.schemas, SecuritySchemes: config.SecuritySchemes},
 		Security:   securityDoc("Config.Security", config.Security, config.SecuritySchemes), Tags: config.Tags, ExternalDocs: config.ExternalDocs,
 	}}

@@ -273,8 +273,8 @@ func TestRegistrationPanics(t *testing.T) {
 		{"method missing", "method and path are required", func(api *API) {
 			Register(api, Operation{Path: "/x", OperationID: "get-x"}, noop)
 		}},
-		{"method OpenAPI cannot document", "hide the operation", func(api *API) {
-			Register(api, Operation{Method: "PROPFIND", Path: "/x", OperationID: "propfind-x"}, noop)
+		{"method that is not a token", "the method is not a token", func(api *API) {
+			Register(api, Operation{Method: "PURGE /x", Path: "/x", OperationID: "purge-x"}, noop)
 		}},
 		{"input that is not a struct", "input and output must be structs", func(api *API) {
 			Register(api, Operation{Method: http.MethodGet, Path: "/x", OperationID: "get-x"}, func(context.Context, *int) (*struct{}, error) { return nil, nil })
@@ -415,9 +415,6 @@ func TestRegistrationPanics(t *testing.T) {
 		}]},
 		{"undeclared security scheme", `security scheme "oauth", which is not in Config.SecuritySchemes`, func(api *API) {
 			Register(api, Operation{Method: http.MethodGet, Path: "/x", OperationID: "get-x", Security: []map[string][]string{{"oauth": nil}}}, noop)
-		}},
-		{"documented QUERY", "OpenAPI cannot document the method QUERY", func(api *API) {
-			Register(api, Operation{Method: "QUERY", Path: "/search", OperationID: "search"}, noop)
 		}},
 		{"path ending with a slash", "matches every path below it", func(api *API) {
 			Register(api, Operation{Method: http.MethodGet, Path: "/items/", OperationID: "get-items"}, noop)
