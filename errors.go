@@ -20,7 +20,7 @@ type ErrorDetail struct {
 	// or query parameter, duplicate for a repeated one, format for a value its
 	// type rejects (time, UUID...), syntax for malformed JSON or query string.
 	Code      string `json:"code,omitempty"`
-	In        string `json:"in,omitempty"`        // body, path, query or header
+	In        string `json:"in,omitempty"`        // body, path, query, header or cookie
 	Pointer   string `json:"pointer,omitempty"`   // JSON Pointer (RFC 6901) in the body; absent for the whole body
 	Parameter string `json:"parameter,omitempty"` // name of the parameter with the problem
 }

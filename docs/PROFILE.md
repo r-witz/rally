@@ -82,13 +82,17 @@ OpenAPI 3.1.2, Parameter Object, [URL Percent-Encoding](https://spec.openapis.or
 | 4.9 | Booleans are `true` or `false`, nothing else. | no standard (OAS 3.2.1 says so); Azure guidelines: `true`/`false` | S | `TestProtocol`, `TestParamErrors` | ✅ |
 | 4.10 | Numbers in parameters use the JSON number grammar (no `+`, no leading zeros), and an integer parameter accepts `2.0` and `2e0`, as a body does (row 2.1). | RFC 8259 §6 (a choice: there is no standard for numbers in URLs); OAS 3.1.2 Appendix B (integer is mathematical) | S | `TestProtocol`, `TestIntegerParameters` | ✅ |
 
-## 5. Path and header parameters
+## 5. Path, header and cookie parameters
 
 | # | Behaviour | Reference | Class | Test | Status |
 |---|---|---|---|---|---|
 | 5.1 | Path parameters are percent-decoded once by ServeMux and always required. | OAS 3.1.2 Parameter Object (path parameters required) | R | `TestProtocol` | ✅ |
 | 5.2 | A header parameter sent in several field lines is a 400 (`duplicate`). | RFC 9110 §5.3 (a sender MUST NOT repeat a field that is not a list) | S | `TestProtocol`, `TestMalformedQueries` | ✅ |
 | 5.3 | An empty header is the empty value, as `?q=` (row 4.8). | RFC 9110 §5.5 (empty field values are legal) | R | `TestProtocol` | ✅ |
+| 5.4 | A cookie parameter is the value of the pair with its name in the `Cookie` header, as sent: not percent-decoded, and surrounding double quotes are part of the value. Names are compared exactly. | RFC 6265 §4.1.1 (the cookie-value production includes the double quotes), §5.2 (user agents store the value as received, stripping whitespace only; only attribute names are case-insensitive), §5.4; OAS 3.1.2 Appendix D (percent-encoding is not appropriate for cookies) | R | `TestProtocol`, `TestCookies` | ✅ |
+| 5.5 | A cookie parameter whose name appears twice in the `Cookie` header is a 400 (`duplicate`); so is each cookie parameter when the request has several `Cookie` fields (net/http merges the HTTP/2 ones first). | RFC 6265 §4.2.2 (servers SHOULD NOT rely on the order of same-name cookies), §5.4 (a user agent MUST NOT send several `Cookie` fields); RFC 9113 §8.2.3 | S | `TestProtocol`, `TestCookies` | ✅ |
+| 5.6 | A cookie parameter whose value is not a cookie-value is a 400 (`syntax`). Cookies that are not parameters are ignored, whatever they hold: other applications of the host and its parent domains set them too. | RFC 6265 §4.1.1 (cookie-octet excludes space, `"`, `,`, `;`, `\`, controls), §8.5, §8.6 | S | `TestProtocol`, `TestCookies` | ✅ |
+| 5.7 | Cookie parameters are documented with `content: text/plain` and their schema. | OAS 3.1.2 Parameter Object ("Using content with a text/plain media type is RECOMMENDED for in: \"cookie\"") | S | `TestCookies`, `TestProtocol` | ✅ |
 
 ## 6. Content negotiation
 
@@ -118,6 +122,7 @@ OpenAPI 3.1.2, Parameter Object, [URL Percent-Encoding](https://spec.openapis.or
 | 8.2 | A `time.Time` whose offset has seconds (`LMT`) is written in UTC, since RFC 3339 offsets have minutes only. | RFC 3339 §5.6 (time-numoffset) | R | `TestProtocol`, `TestEncodeEdges` | ✅ |
 | 8.3 | The response schema marks as required what is always written; nil slices and maps are `[]` and `{}`. | the document says what is sent | R | `TestResponsesMatchDocument` | ✅ |
 | 8.4 | `enum` is the only rule checked on responses: the response schema lists it, and a value outside it is a logged 500, so a client can rely on it. Other rules and defaults are left out of response schemas. | the document says what is sent | P | `TestDescriptionsExamplesAndResponseEnums`, `TestRegistrationPanics` | ✅ |
+| 8.5 | `Set-Cookie` lines come from a `[]*http.Cookie` field, one line per cookie. A nil cookie, one that `(*http.Cookie).Valid` rejects, or a value with a space or a comma is logged and answered with a 500, without the cookie's value in the log. | RFC 6265 §4.1.1 (cookie-value has no space or comma; net/http would quote it, and the quotes would come back as part of the value, row 5.4); RFC 9110 §5.3 (Set-Cookie is not combined) | R | `TestSetCookie` | ✅ |
 
 ## 9. Errors (RFC 9457)
 

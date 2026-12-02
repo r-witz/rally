@@ -201,3 +201,42 @@ func TestIsJSONMediaType(t *testing.T) {
 		}
 	}
 }
+
+func TestSetCookie(t *testing.T) {
+	mux, api := newAPI()
+	type cookiesOutput struct {
+		Cookies []*http.Cookie `header:"Set-Cookie" description:"The session."`
+		ETag    string         `header:"ETag"`
+	}
+	var cookies []*http.Cookie
+	Register(api, Operation{Method: http.MethodPost, Path: "/login", OperationID: "login"}, func(ctx context.Context, in *struct{}) (*cookiesOutput, error) {
+		return &cookiesOutput{Cookies: cookies, ETag: `"1"`}, nil
+	})
+	cookies = []*http.Cookie{{Name: "session", Value: "abc", Path: "/", HttpOnly: true, Secure: true}, {Name: "theme", Value: "dark"}}
+	w := do(mux, http.MethodPost, "/login", "")
+	if want := []string{"session=abc; Path=/; HttpOnly; Secure", "theme=dark"}; w.Code != http.StatusNoContent || !slices.Equal(w.Header()["Set-Cookie"], want) {
+		t.Errorf("two cookies: %d %q", w.Code, w.Header()["Set-Cookie"])
+	}
+	cookies = nil
+	if w := do(mux, http.MethodPost, "/login", ""); w.Code != http.StatusNoContent || w.Header()["Set-Cookie"] != nil {
+		t.Errorf("no cookie: %d %v", w.Code, w.Header())
+	}
+	logs := captureLogs(t)
+	for _, bad := range [][]*http.Cookie{
+		{nil},
+		{{Name: "a b", Value: "x"}},
+		{{Name: "ok", Value: "1"}, {Name: "s", Value: "top secret"}},
+		{{Name: "s", Value: "top,secret"}},
+	} {
+		cookies = bad
+		if w := do(mux, http.MethodPost, "/login", ""); w.Code != http.StatusInternalServerError || w.Header()["Set-Cookie"] != nil || w.Header().Get("ETag") != "" {
+			t.Errorf("invalid cookie %v: %d %v", bad, w.Code, w.Header())
+		}
+	}
+	if strings.Count(logs.String(), "invalid cookie") != 4 || strings.Contains(logs.String(), "secret") {
+		t.Errorf("logs: %s", logs.String())
+	}
+	if h := api.doc.Paths["/login"]["post"].Responses["204"].Headers["Set-Cookie"]; h == nil || h.Description != "The session." || h.Schema.Type != "string" {
+		t.Errorf("documented Set-Cookie: %+v", h)
+	}
+}

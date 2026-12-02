@@ -66,10 +66,11 @@ type Operation struct {
 // decoded and validated input and returns the output, or an error (see
 // ErrorModel). Method, Path and OperationID are required.
 //
-// The input struct may have path, query and header parameters
-// (`path:"id"`...) and a Body field decoded from JSON. The output struct may
-// have a Status int field, response headers (`header:"ETag"`) and a Body
-// field encoded as JSON.
+// The input struct may have path, query, header and cookie parameters
+// (`path:"id"`, `cookie:"session"`...) and a Body field decoded from JSON.
+// The output struct may have a Status int field, response headers
+// (`header:"ETag"`), cookies to set (a []*http.Cookie field tagged
+// `header:"Set-Cookie"`) and a Body field encoded as JSON.
 //
 // Everything is analyzed here, once: misconfigurations panic at startup, and
 // requests only go through precompiled functions.
@@ -109,6 +110,7 @@ type plan struct {
 	hasStatus     bool
 	statusIndex   int
 	headers       []headerWriter
+	setCookie     []int
 	hasOut        bool
 	outIndex      int
 	outEnc        encFunc
@@ -194,6 +196,8 @@ func (a *API) compile(op *Operation, in, out reflect.Type) *plan {
 	a.operationIDs[op.OperationID] = route
 	return p
 }
+
+var cookiesType = reflect.TypeFor[[]*http.Cookie]()
 
 func successStatus(c int) bool { return c >= 200 && c <= 399 }
 
@@ -348,13 +352,19 @@ func (p *plan) compileOutput(reg *registry, op *Operation, doc *opDoc, t reflect
 		case name != "":
 			checkTags(where, f.Tag, responseHeaderTags)
 			key := checkHeaderName(name, where)
-			if kindOf(f.Type) != kindString {
-				panic(fmt.Errorf("rally: response header %s of %s %s must be a string: format its value in the handler", name, op.Method, op.Path))
-			}
-			if slices.ContainsFunc(p.headers, func(h headerWriter) bool { return h.key == key }) {
+			switch {
+			case slices.ContainsFunc(p.headers, func(h headerWriter) bool { return h.key == key }) || key == "Set-Cookie" && p.setCookie != nil:
 				panic(fmt.Errorf("rally: response header %s of %s %s is declared twice", name, op.Method, op.Path))
+			case key == "Set-Cookie":
+				if f.Type != cookiesType {
+					panic(fmt.Errorf("rally: response header %s of %s %s must be a []*http.Cookie", name, op.Method, op.Path))
+				}
+				p.setCookie = index
+			case kindOf(f.Type) != kindString:
+				panic(fmt.Errorf("rally: response header %s of %s %s must be a string: format its value in the handler", name, op.Method, op.Path))
+			default:
+				p.headers = append(p.headers, headerWriter{key: key, index: index})
 			}
-			p.headers = append(p.headers, headerWriter{key: key, index: index})
 			if resp.Headers == nil {
 				resp.Headers = map[string]*header{}
 			}

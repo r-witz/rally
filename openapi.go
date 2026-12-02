@@ -114,11 +114,12 @@ type opDoc struct {
 }
 
 type param struct {
-	Name        string  `json:"name"`
-	In          string  `json:"in"`
-	Description string  `json:"description,omitempty"`
-	Required    bool    `json:"required,omitempty"`
-	Schema      *schema `json:"schema"`
+	Name        string                `json:"name"`
+	In          string                `json:"in"`
+	Description string                `json:"description,omitempty"`
+	Required    bool                  `json:"required,omitempty"`
+	Schema      *schema               `json:"schema,omitempty"`
+	Content     map[string]*mediaType `json:"content,omitempty"`
 }
 
 type requestBody struct {

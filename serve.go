@@ -223,6 +223,9 @@ func (p *plan) writeOutput(w http.ResponseWriter, r *http.Request, out reflect.V
 			return
 		}
 	}
+	if p.setCookie != nil && !p.writeCookies(w, r, out) {
+		return
+	}
 	h := w.Header()
 	for i := range p.headers {
 		hw := &p.headers[i]
@@ -242,4 +245,28 @@ func (p *plan) writeOutput(w http.ResponseWriter, r *http.Request, out reflect.V
 	}
 	w.WriteHeader(status)
 	_, _ = w.Write(e.buf)
+}
+
+func (p *plan) writeCookies(w http.ResponseWriter, r *http.Request, out reflect.Value) bool {
+	cookies, _ := reflect.TypeAssert[[]*http.Cookie](fieldByIndex(out, p.setCookie))
+	lines := make([]string, len(cookies))
+	for i, c := range cookies {
+		var err error
+		switch {
+		case c == nil:
+			err = errors.New("invalid cookie in Set-Cookie: nil")
+		case c.Valid() != nil:
+			err = fmt.Errorf("invalid cookie %q in Set-Cookie: %w", c.Name, c.Valid())
+		case strings.ContainsAny(c.Value, " ,"):
+			err = fmt.Errorf("invalid cookie %q in Set-Cookie: a space or a comma in the value is not a cookie-octet (RFC 6265 §4.1.1)", c.Name)
+		}
+		if err != nil {
+			writeError(w, r, err)
+			return false
+		}
+		lines[i] = c.String()
+	}
+	h := w.Header()
+	h["Set-Cookie"] = append(h["Set-Cookie"], lines...)
+	return true
 }
