@@ -416,6 +416,29 @@ func TestRegistrationPanics(t *testing.T) {
 		{"undeclared security scheme", `security scheme "oauth", which is not in Config.SecuritySchemes`, func(api *API) {
 			Register(api, Operation{Method: http.MethodGet, Path: "/x", OperationID: "get-x", Security: []map[string][]string{{"oauth": nil}}}, noop)
 		}},
+		{"stream with another status", "an event stream is sent with 200", func(api *API) {
+			Register(api, Operation{Method: http.MethodGet, Path: "/s", OperationID: "s", DefaultStatus: http.StatusCreated}, func(ctx context.Context, in *struct{}) (*struct{ Body Stream[int] }, error) {
+				return nil, nil
+			})
+		}},
+		{"stream with other statuses", "Statuses can add 204", func(api *API) {
+			Register(api, Operation{Method: http.MethodGet, Path: "/s", OperationID: "s", Statuses: []int{http.StatusAccepted}}, func(ctx context.Context, in *struct{}) (*struct {
+				Status int
+				Body   Stream[int]
+			}, error) {
+				return nil, nil
+			})
+		}},
+		{"stream with a Content-Type", "remove the Content-Type header", registerOutput[struct {
+			CT   string `header:"Content-Type"`
+			Body Stream[int]
+		}]},
+		{"iterator as a response body", "send server-sent events with a rally.Stream[T]", registerOutput[struct {
+			Body func(yield func(int) bool)
+		}]},
+		{"stream as a request body", "a rally.Stream is a response body", registerInput[struct {
+			Body Stream[int]
+		}]},
 		{"path ending with a slash", "matches every path below it", func(api *API) {
 			Register(api, Operation{Method: http.MethodGet, Path: "/items/", OperationID: "get-items"}, noop)
 		}},

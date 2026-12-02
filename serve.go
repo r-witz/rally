@@ -20,8 +20,8 @@ type operationHandler[I, O any] struct {
 
 func (h *operationHandler[I, O]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer recoverPanic(w, r)
-	if h.hasOut && !acceptsJSON(r.Header["Accept"]) {
-		writeErrorBody(w, NewError(http.StatusNotAcceptable, "the response is application/json, which the Accept header excludes"))
+	if h.hasOut && !accepts(r.Header["Accept"], h.mediaType, h.mediaRange) {
+		writeErrorBody(w, NewError(http.StatusNotAcceptable, "the response is "+h.mediaType+", which the Accept header excludes"))
 		return
 	}
 	s := getState()
@@ -156,7 +156,7 @@ func readAll(r io.Reader, buf []byte, limit int64) ([]byte, error) {
 	}
 }
 
-func acceptsJSON(fields []string) bool {
+func accepts(fields []string, mediaType, mediaRange string) bool {
 	if len(fields) == 0 {
 		return true
 	}
@@ -167,9 +167,9 @@ func acceptsJSON(fields []string) bool {
 			mt = strings.TrimSpace(mt)
 			spec := -1
 			switch {
-			case strings.EqualFold(mt, "application/json"):
+			case strings.EqualFold(mt, mediaType):
 				spec = 2
-			case strings.EqualFold(mt, "application/*"):
+			case strings.EqualFold(mt, mediaRange):
 				spec = 1
 			case mt == "*/*":
 				spec = 0
@@ -215,6 +215,10 @@ func (p *plan) writeOutput(w http.ResponseWriter, r *http.Request, out reflect.V
 			}
 			status = s
 		}
+	}
+	if p.events != nil {
+		p.writeStreamOutput(w, r, out, status, e)
+		return
 	}
 	hasBody := p.hasOut && !bodiless(status)
 	if hasBody {
@@ -269,4 +273,26 @@ func (p *plan) writeCookies(w http.ResponseWriter, r *http.Request, out reflect.
 	h := w.Header()
 	h["Set-Cookie"] = append(h["Set-Cookie"], lines...)
 	return true
+}
+
+func (p *plan) writeStreamOutput(w http.ResponseWriter, r *http.Request, out reflect.Value, status int, e *encodeState) {
+	if !bodiless(status) && out.Field(p.outIndex).IsNil() {
+		writeError(w, r, errors.New("the handler returned a nil Stream"))
+		return
+	}
+	if p.setCookie != nil && !p.writeCookies(w, r, out) {
+		return
+	}
+	h := w.Header()
+	for i := range p.headers {
+		hw := &p.headers[i]
+		if v := fieldByIndex(out, hw.index).String(); v != "" {
+			h[hw.key] = []string{v}
+		}
+	}
+	if bodiless(status) {
+		w.WriteHeader(status)
+		return
+	}
+	p.writeEvents(w, r, out.Field(p.outIndex), status, e)
 }

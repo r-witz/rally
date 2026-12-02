@@ -2,8 +2,11 @@ package spec
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -64,5 +67,70 @@ func TestResponsesMatchDocument(t *testing.T) {
 		if r.status != http.StatusOK || !validates(s, r.body) {
 			t.Errorf("%s: status %d, body does not match the documented schema: %s", path, r.status, r.body)
 		}
+	}
+}
+
+// TestEventsMatchDocument checks row 8.7 of docs/PROFILE.md: each event of a
+// stream, parsed as the WHATWG HTML standard says, validates against the
+// itemSchema of the document, and its data against the contentSchema.
+func TestEventsMatchDocument(t *testing.T) {
+	one := 1
+	bodies := []respBody{
+		{},
+		{ID: uuid.Max(), Count: -1 << 63, Small: 255, Ratio: 3.4e38, Tags: []string{"", "é\n"}, Labels: map[string]string{"": "x"},
+			Inner: &respInner{"n"}, Items: []respInner{{}}, ByName: map[string]respInner{"k": {}}, Note: "line\r\nbreak", Optional: &one},
+	}
+	mux := http.NewServeMux()
+	api := rally.New(mux, rally.Config{})
+	rally.Register(api, rally.Operation{Method: http.MethodGet, Path: "/events", OperationID: "events"},
+		func(context.Context, *struct{}) (*struct{ Body rally.Stream[respBody] }, error) {
+			return &struct{ Body rally.Stream[respBody] }{func(send func(rally.Event[respBody]) error) error {
+				for i, b := range bodies {
+					ev := rally.Event[respBody]{Data: b}
+					if i == 1 {
+						ev.ID, ev.Name = "id: 1", "update"
+					}
+					if err := send(ev); err != nil {
+						return err
+					}
+				}
+				return nil
+			}}, nil
+		})
+	raw, err := api.OpenAPIJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := parseDocument(t, raw)
+	item, err := doc.schema("paths", "/events", "get", "responses", "200", "content", "text/event-stream", "itemSchema")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := doc.schema("paths", "/events", "get", "responses", "200", "content", "text/event-stream", "itemSchema", "properties", "data", "contentSchema")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/events", nil))
+	events := strings.Split(strings.TrimSuffix(w.Body.String(), "\n\n"), "\n\n")
+	if len(events) != len(bodies) {
+		t.Fatalf("%d events: %q", len(events), w.Body.String())
+	}
+	for i, e := range events {
+		fields := map[string]string{}
+		for line := range strings.SplitSeq(e, "\n") {
+			name, value, _ := strings.Cut(line, ":")
+			fields[name] = strings.TrimPrefix(value, " ")
+		}
+		ev, _ := json.Marshal(fields)
+		if !validates(item, ev) {
+			t.Errorf("event %d does not match itemSchema: %s", i, ev)
+		}
+		if !validates(data, []byte(fields["data"])) {
+			t.Errorf("data of event %d does not match contentSchema: %s", i, fields["data"])
+		}
+	}
+	if !strings.Contains(w.Body.String(), "id: id: 1\nevent: update\n") {
+		t.Errorf("fields: %q", w.Body.String())
 	}
 }

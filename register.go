@@ -114,6 +114,9 @@ type plan struct {
 	hasOut        bool
 	outIndex      int
 	outEnc        encFunc
+	events        encFunc
+	mediaType     string
+	mediaRange    string
 }
 
 var registration sync.Mutex
@@ -276,6 +279,9 @@ func (p *plan) compileInput(reg *registry, op *Operation, doc *opDoc, t reflect.
 			return strayField(t, f)
 		}
 		where := "the body of " + op.Method + " " + op.Path
+		if k := f.Type.Kind(); k == reflect.Func || k == reflect.Chan {
+			panic(fmt.Errorf("rally: %s is a %s: request bodies are JSON, a rally.Stream is a response body", where, f.Type))
+		}
 		rules, items := parseRules(where, f.Tag, f.Type, bodyTags)
 		pointer := f.Type.Kind() == reflect.Pointer
 		if !pointer && f.Tag.Get("required") == "false" {
@@ -382,11 +388,22 @@ func (p *plan) compileOutput(reg *registry, op *Operation, doc *opDoc, t reflect
 				panic(fmt.Errorf("rally: %s.Status must be an int", t))
 			}
 			p.hasStatus, p.statusIndex = true, index[0]
+		case f.Name == "Body" && top && f.Type.Implements(eventStreamType):
+			checkTags(where, f.Tag, nil)
+			data := reflect.Zero(f.Type).Interface().(eventStream).dataType()
+			reg.claimBody(data, op.Method+" "+op.Path, where, false, false)
+			p.hasOut, p.outIndex, p.events = true, index[0], compileEncoder(data)
+			p.mediaType, p.mediaRange = "text/event-stream", "text/*"
+			resp.Content = map[string]*mediaType{"text/event-stream": {ItemSchema: eventSchema(reg.valueSchema(data, op.OperationID+"Event", data.Kind() == reflect.Pointer, nil, nil))}}
 		case f.Name == "Body" && top:
 			checkTags(where, f.Tag, nil)
+			if k := f.Type.Kind(); k == reflect.Func || k == reflect.Chan {
+				panic(fmt.Errorf("rally: %s is a %s: send server-sent events with a rally.Stream[T]", where, f.Type))
+			}
 			reg.claimBody(f.Type, op.Method+" "+op.Path, where, false, false)
 			p.hasOut, p.outIndex = true, index[0]
 			p.outEnc = compileEncoder(f.Type)
+			p.mediaType, p.mediaRange = "application/json", "application/*"
 			resp.Content = jsonContent(reg.valueSchema(f.Type, op.OperationID+"Response", f.Type.Kind() == reflect.Pointer, nil, nil))
 		default:
 			return strayField(t, f)
@@ -398,6 +415,14 @@ func (p *plan) compileOutput(reg *registry, op *Operation, doc *opDoc, t reflect
 		p.defaultStatus = http.StatusOK
 		if !p.hasOut && op.Method != http.MethodHead {
 			p.defaultStatus = http.StatusNoContent
+		}
+	}
+	if p.events != nil {
+		if p.defaultStatus != http.StatusOK || slices.ContainsFunc(op.Statuses, func(c int) bool { return c != http.StatusNoContent }) {
+			panic(fmt.Errorf("rally: %s %s: an event stream is sent with 200, the only status an EventSource accepts; Statuses can add 204, which tells it to stop reconnecting", op.Method, op.Path))
+		}
+		if slices.ContainsFunc(p.headers, func(h headerWriter) bool { return h.key == "Content-Type" }) {
+			panic(fmt.Errorf("rally: %s %s: the Content-Type of an event stream is text/event-stream, remove the Content-Type header from %s", op.Method, op.Path, t))
 		}
 	}
 	if p.hasOut && bodiless(p.defaultStatus) {
@@ -417,6 +442,18 @@ func (p *plan) compileOutput(reg *registry, op *Operation, doc *opDoc, t reflect
 			r.Content = nil
 		}
 		doc.Responses[strconv.Itoa(c)] = &r
+	}
+}
+
+func eventSchema(data *schema) *schema {
+	return &schema{
+		Type: "object", Required: []string{"data"}, AdditionalProperties: false,
+		Properties: map[string]*schema{
+			"id":    {Type: "string"},
+			"event": {Type: "string"},
+			"data":  {Type: "string", ContentMediaType: "application/json", ContentSchema: data},
+		},
+		propertyOrder: []string{"id", "event", "data"},
 	}
 }
 
