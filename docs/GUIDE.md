@@ -6,7 +6,7 @@ Everything rally does, feature by feature. The [README](../README.md) has the ov
 - [Validation tags](#validation-tags) · [Documentation tags](#documentation-tags)
 - [What is rejected](#what-is-rejected) · [Errors](#errors)
 - [The OpenAPI document](#the-openapi-document)
-- [Middlewares and groups](#middlewares-and-groups) · [Files](#files) · [Recipes](#recipes) · [Limits](#limits)
+- [Middlewares and groups](#middlewares-and-groups) · [Files](#files) · [Recipes](#recipes) · [What rally leaves out](#what-rally-leaves-out)
 
 ## Operations
 
@@ -255,14 +255,42 @@ root.Handle("/admin/", http.StripPrefix("/admin", admin))
 
 **Query strings in middlewares.** `;` is data for rally (`?a=1;b=2` is `a` = `1;b=2`), while Go's `r.URL.Query()` drops such pairs: a middleware reading the query that way can see less than the handler.
 
-## Limits
+## What rally leaves out
 
-rally is built for JSON APIs. It does not support:
+Each choice below has one of three reasons: a standard or a provider's guidance points elsewhere; a rule of rally (every value a handler reads or writes is declared, validated and documented, in one way); or little demand so far. Each comes with a way to do it instead.
 
-- routers other than `http.ServeMux`, and several APIs on one mux;
-- file uploads and downloads, by design: use signed URLs (see [Files](#files));
-- other bodies (forms, raw bytes), streaming responses, Server-Sent Events, WebSockets (see [Recipes](#recipes));
-- free-form JSON (`any`, `map[string]any`, `json.RawMessage`), `oneOf`/`anyOf`, custom `MarshalJSON`;
-- repeated response headers other than `Set-Cookie`: use a middleware;
-- `format`, `nullable`, `const` (use `enum`), `readOnly`, `writeOnly`, per-field `deprecated`;
-- custom error formats, YAML or OpenAPI 3.0 output.
+**Transport**
+
+| Left out | Why | Instead |
+|---|---|---|
+| File uploads and downloads | The storage should carry the bytes, not the API ([Valet Key pattern](https://learn.microsoft.com/azure/architecture/patterns/valet-key)) | Signed URLs, or a `302` to one (see [Files](#files)) |
+| Forms, XML, CSV and other non-JSON bodies | rally is a JSON API: one format to validate and document | A plain handler on the same mux (see [Recipes](#recipes)) |
+| Server-Sent Events, streaming responses | Little demand so far | A plain handler on the same mux |
+| WebSockets | Not request and response: OpenAPI cannot describe them | A WebSocket library in a plain handler on the same mux |
+
+**Data**
+
+| Left out | Why | Instead |
+|---|---|---|
+| `any`, `map[string]any`, `json.RawMessage` | Nothing to validate or document | A struct; for free keys, a bounded map: ``map[string]string `maxProperties:"20"` `` |
+| Custom `MarshalJSON` and `UnmarshalJSON` | rally cannot see the JSON they produce, so it could neither document nor validate it | `MarshalText` and `UnmarshalText` for values written as strings (an amount `"12.50"`), documented as strings; a struct otherwise |
+| `[]byte`, interfaces, arrays, maps with non-string keys | No exact JSON or schema (`encoding/json` writes `[]byte` in base64) | A string, a slice with `maxItems`, a map with string keys |
+| `format` | JSON Schema 2020-12 does not check `format` by default (Validation §7.2.1), so clients would read a rule that nobody checks | Types that carry their format: `time.Time` (`date-time`), `uuid.UUID` (`uuid`); `pattern` for the rest |
+| `nullable` | An OpenAPI 3.0 keyword, removed in 3.1 | A pointer without `omitempty` |
+| `const` | An `enum` with one value says the same | `enum:"value"` |
+| `readOnly`, `writeOnly` | A type per direction is enforced, not just documented (see [One type per direction](#one-type-per-direction)) | A request type and a response type that embed the shared fields |
+| Other time formats, typed response headers | One format per type: RFC 3339 for `time.Time`, strings for headers | A string with a `pattern`, parsed in the handler; format response headers in the handler |
+| Objects in the query string | OpenAPI's `deepObject` covers flat objects only and leaves nested ones undefined | Flat parameters, or a `QUERY` operation (RFC 10008) with a JSON body |
+
+**HTTP and documentation**
+
+| Left out | Why | Instead |
+|---|---|---|
+| Routers other than `http.ServeMux` | The standard router is fast, and its patterns map exactly to OpenAPI paths | Mount the mux in another router: it is an `http.Handler` |
+| Several APIs on one mux | A mux serves one document and answers its own 404 and 405 | A mux per API, mounted under a parent mux (see [Recipes](#recipes)) |
+| `*http.Request` in handlers | Everything a handler reads is a declared, validated parameter | Parameters and headers in the input; a middleware for the rest, through the request context |
+| Custom error formats | RFC 9457 problem details are the standard | `rally.NewError` with `ErrorDetail`s, and `Type` and `Instance` for your own problem types |
+| Repeated response headers other than `Set-Cookie` | Response headers are single strings | A middleware: `w.Header().Add("Link", ...)` |
+| YAML output | JSON is valid YAML (YAML 1.2) | Read `/openapi.json` as YAML |
+| OpenAPI 3.0 and 3.1 output | 3.2 describes what they cannot (`QUERY`, `style: cookie`) | None tested |
+| Authentication, rate limiting, CORS, compression, logging, tracing | `net/http` middlewares already do it; rally documents security schemes without checking credentials | Middlewares on the API, a group or an operation (see [Middlewares and groups](#middlewares-and-groups)) |
