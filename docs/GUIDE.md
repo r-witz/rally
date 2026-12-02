@@ -33,10 +33,12 @@ type ListNotesInput struct {
 	Limit int       `query:"limit" default:"20" maximum:"100"` // 20 when absent
 	Since time.Time `query:"since"`                            // RFC 3339
 	Trace string    `header:"X-Trace-Id"`                      // a header
+	Theme string    `cookie:"theme" enum:"light,dark"`         // a cookie
 }
 ```
 
-- **Parameters** are strings, booleans, numbers, `time.Time`, `encoding.TextUnmarshaler` types (`uuid.UUID` from the standard library, `netip.Addr`...) and pointers to those (nil when absent). Query parameters can also be slices, sent as repeated keys (`style: form`, `explode: true`, the OpenAPI default). `required:"true"` makes a query or header parameter required.
+- **Parameters** are strings, booleans, numbers, `time.Time`, `encoding.TextUnmarshaler` types (`uuid.UUID` from the standard library, `netip.Addr`...) and pointers to those (nil when absent). Query parameters can also be slices, sent as repeated keys (`style: form`, `explode: true`, the OpenAPI default). `required:"true"` makes a query, header or cookie parameter required.
+- **Cookies** are read from the `Cookie` header exactly as sent: no percent-decoding, and double quotes around a value are part of it. A cookie sent twice is a 400; cookies that are not parameters are ignored.
 - **Embedded structs** are searched for parameters too, e.g. a shared `Pagination`.
 - **`Body T`** is a required JSON body. `Body *T` is optional: absent or `null`, it is nil. Tagged `required:"true"`, it must be present and not `null`.
 
@@ -51,13 +53,14 @@ type CreateNoteInput struct {
 
 ```go
 type GetNoteOutput struct {
-	Status int    // optional: DefaultStatus or one of Operation.Statuses
-	ETag   string `header:"ETag"` // a response header, omitted when empty
-	Body   Note   // JSON body, never sent with 204, 205 and 304
+	Status  int            // optional: DefaultStatus or one of Operation.Statuses
+	ETag    string         `header:"ETag"`       // a response header, omitted when empty
+	Cookies []*http.Cookie `header:"Set-Cookie"` // one Set-Cookie line per cookie
+	Body    Note           // JSON body, never sent with 204, 205 and 304
 }
 ```
 
-A `Status` outside `DefaultStatus` and `Statuses` is logged and answered with a 500. A handler returns `nil, nil` only when the output has no `Body`.
+A `Status` outside `DefaultStatus` and `Statuses` is logged and answered with a 500, and so is a `Set-Cookie` cookie that is nil, that `(*http.Cookie).Valid` rejects, or whose value has a space or a comma (it would be sent quoted, and come back with its quotes). A handler returns `nil, nil` only when the output has no `Body`.
 
 Responses are not validated, with one exception: `enum`. A response field with an `enum` is checked when it is written, and a value outside the list is logged and answered with a 500, so that generated clients can rely on the list (TypeScript unions, Dart enums). Any other rule or a `default` in a response type panics at registration; rules that reach a response through a struct shared by embedding are left out of the response schema, except `enum`.
 
@@ -86,8 +89,8 @@ A field of struct type cannot be shared this way: give it a type per direction t
 | Tag | On | |
 |---|---|---|
 | `json` | body fields | Name, `omitempty`, `omitzero`. A body field is required unless it has `omitempty`, `omitzero` or a `default`. |
-| `default` | body fields, query and header parameters | Applies when the value is absent. Lists are comma-separated: `default:"a,b"`. |
-| `required:"true"` | query and header parameters, `Body *T` | Path parameters are always required. |
+| `default` | body fields, query, header and cookie parameters | Applies when the value is absent. Lists are comma-separated: `default:"a,b"`. |
+| `required:"true"` | query, header and cookie parameters, `Body *T` | Path parameters are always required. |
 | `enum:"a,b"` | strings, numbers, text types | Also checked on responses (see [Outputs](#outputs)). |
 | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` | numbers | JSON numbers, compared exactly. An integer must also fit its Go type. |
 | `multipleOf` | numbers | Greater than 0, checked exactly: `0.1` divides `0.3`. |
@@ -122,7 +125,7 @@ type NoteInput struct {
 - misspelled tags (`minLenght`), unsupported ones (`format`, `nullable`, `readOnly`, `const`, `doc`, `examples`...), and tags placed where they have no effect. Tags of other libraries are left alone: `validate` and `binding` (Gin) do not validate;
 - rules that no value can pass (`minimum:"10" maximum:"1"`, `minimum:"200"` on an `int8`, an enum value that breaks `maxLength`), and defaults or examples that break their rules;
 - a list in a request body without `maxItems`, a map without `maxProperties`, a type used in both directions;
-- exported fields of input and output structs that are not a parameter, `Body`, `Status` or a header; unexported fields with a parameter tag; invalid header names; the `Host` header;
+- exported fields of input and output structs that are not a parameter, `Body`, `Status` or a header; unexported fields with a parameter tag; invalid header and cookie names; the `Host` and `Cookie` headers (use `cookie:"name"`); a `Set-Cookie` header that is not a `[]*http.Cookie`;
 - unsupported types: interfaces, `[]byte`, arrays, custom `MarshalJSON`, maps with non-string keys...;
 - a path ending with `/` (unless hidden), two paths that differ only by parameter names, an unknown security scheme, statuses out of range, `Statuses` without a `Status` field and the reverse;
 - in `rally.New`: a second API on the same mux.
@@ -223,6 +226,6 @@ rally is built for JSON APIs. It does not support:
 - routers other than `http.ServeMux`, and several APIs on one mux;
 - bodies other than JSON (forms, multipart, raw bytes), streaming responses, Server-Sent Events, WebSockets (see [Recipes](#recipes));
 - free-form JSON (`any`, `map[string]any`, `json.RawMessage`), `oneOf`/`anyOf`, custom `MarshalJSON`;
-- cookie parameters and repeated response headers (one `Set-Cookie` per response): use a middleware;
+- repeated response headers other than `Set-Cookie`: use a middleware;
 - `format`, `nullable`, `const` (use `enum`), `readOnly`, `writeOnly`, per-field `deprecated`;
 - custom error formats, YAML or OpenAPI 3.0 output.

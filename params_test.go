@@ -286,3 +286,70 @@ func checkQuery(t *testing.T, raw string) {
 		}
 	}
 }
+
+type cookieEcho struct {
+	Session string
+	Theme   string
+	N       *int
+}
+
+func TestCookies(t *testing.T) {
+	mux, api := newAPI()
+	Register(api, Operation{Method: http.MethodGet, Path: "/me", OperationID: "get-me"}, func(ctx context.Context, in *struct {
+		Session string `cookie:"session" required:"true" maxLength:"5"`
+		Theme   string `cookie:"theme" enum:"light,dark" default:"light"`
+		N       *int   `cookie:"n"`
+	}) (*struct{ Body cookieEcho }, error) {
+		return &struct{ Body cookieEcho }{cookieEcho{in.Session, in.Theme, in.N}}, nil
+	})
+	for _, c := range []struct {
+		name   string
+		cookie []string
+		want   string
+	}{
+		{"one", []string{"session=abc"}, `{"Session":"abc","Theme":"light","N":null}`},
+		{"others ignored, no percent-decoding", []string{"other=x y; session=a%20;theme=dark ; n=3"}, `{"Session":"a%20","Theme":"dark","N":3}`},
+		{"quotes kept", []string{`session="abc"`}, `{"Session":"\"abc\"","Theme":"light","N":null}`},
+		{"empty value", []string{"session="}, `{"Session":"","Theme":"light","N":null}`},
+		{"sent twice", []string{"session=a; theme=dark; session=b"}, "cookie.session: duplicate: cookie sent more than once"},
+		{"two Cookie fields", []string{"session=a", "theme=dark"}, "cookie.session: duplicate: repeated Cookie header|cookie.theme: duplicate: repeated Cookie header|cookie.n: duplicate: repeated Cookie header"},
+		{"comma", []string{"session=a,b"}, "cookie.session: syntax: invalid cookie value"},
+		{"unbalanced quote", []string{`session="abc`}, "cookie.session: syntax: invalid cookie value"},
+		{"missing", nil, "cookie.session: required: required cookie parameter is missing"},
+		{"rules", []string{"session=abcdef; theme=blue; n=x"}, "cookie.session: maxLength: expected length <= 5|cookie.theme: enum: expected value to be one of \"light, dark\"|cookie.n: type: invalid integer"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/me", nil)
+		if c.cookie != nil {
+			req.Header["Cookie"] = c.cookie
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		got := w.Body.String()
+		if w.Code == http.StatusBadRequest {
+			got = strings.Join(problems(w), "|")
+		}
+		if got != c.want {
+			t.Errorf("%s: %d\ngot  %s\nwant %s", c.name, w.Code, got, c.want)
+		}
+	}
+	srv := httptest.NewUnstartedServer(mux)
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	req := httptest.NewRequest(http.MethodGet, srv.URL+"/me", nil)
+	req.RequestURI = ""
+	req.Header.Set("Cookie", "theme=dark; session=h2")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.ProtoMajor != 2 || string(b) != `{"Session":"h2","Theme":"dark","N":null}` {
+		t.Errorf("HTTP/2, cookie split by the client: %s %s", resp.Proto, b)
+	}
+	p := api.doc.Paths["/me"]["get"].Parameters[0]
+	if p.In != "cookie" || p.Schema != nil || p.Content["text/plain"].Schema.Type != "string" || !p.Required {
+		t.Errorf("documented cookie: %+v", p)
+	}
+}

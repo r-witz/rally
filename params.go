@@ -17,14 +17,16 @@ const (
 	inPath paramIn = iota + 1
 	inQuery
 	inHeader
+	inCookie
 )
 
-var inNames = [...]string{inPath: "path", inQuery: "query", inHeader: "header"}
+var inNames = [...]string{inPath: "path", inQuery: "query", inHeader: "header", inCookie: "cookie"}
 
 var paramTags = [...][]string{
 	inPath:   slices.Concat([]string{"path"}, docTags, ruleTags),
 	inQuery:  slices.Concat([]string{"query", "default", "required"}, docTags, ruleTags),
 	inHeader: slices.Concat([]string{"header", "default", "required"}, docTags, ruleTags),
+	inCookie: slices.Concat([]string{"cookie", "default", "required"}, docTags, ruleTags),
 }
 
 type paramBinder struct {
@@ -41,7 +43,7 @@ type paramBinder struct {
 }
 
 func paramLocation(f reflect.StructField) (in paramIn, name string) {
-	for in := inPath; in <= inHeader; in++ {
+	for in := inPath; in <= inCookie; in++ {
 		if v := f.Tag.Get(inNames[in]); v != "" {
 			name, opts, _ := strings.Cut(v, ",")
 			if opts != "" {
@@ -75,6 +77,12 @@ func newParamBinder(reg *registry, op *Operation, f reflect.StructField, index [
 		if field, ok := movedHeaders[b.key]; ok {
 			panic(fmt.Errorf("rally: %s: net/http moves %s out of the request headers, read Request.%s in a middleware", where, b.key, field))
 		}
+		if b.key == "Cookie" {
+			panic(fmt.Errorf("rally: %s: read each cookie with a cookie parameter, cookie:\"name\"", where))
+		}
+	}
+	if in == inCookie && !isToken(name) {
+		panic(fmt.Errorf("rally: %q is not a valid cookie name (%s)", name, where))
 	}
 
 	t := f.Type
@@ -97,7 +105,11 @@ func newParamBinder(reg *registry, op *Operation, f reflect.StructField, index [
 	if example, ok := f.Tag.Lookup("example"); ok {
 		s.Examples = []any{b.staticValue(t, where, "example", example)}
 	}
-	return b, &param{Name: name, In: inNames[in], Description: f.Tag.Get("description"), Required: b.required, Schema: s}
+	d := &param{Name: name, In: inNames[in], Description: f.Tag.Get("description"), Required: b.required, Schema: s}
+	if in == inCookie {
+		d.Content, d.Schema = map[string]*mediaType{"text/plain": {Schema: s}}, nil
+	}
+	return b, d
 }
 
 func (b *paramBinder) staticValue(t reflect.Type, where, name, s string) json.RawMessage {
@@ -147,6 +159,24 @@ func (p *plan) bindParams(d *decodeState, r *http.Request, in reflect.Value) {
 			}
 			if present = len(v) == 1; present {
 				s = v[0]
+			}
+		case inCookie:
+			v := r.Header["Cookie"]
+			if len(v) > 1 {
+				d.addErr("duplicate", "repeated Cookie header")
+				continue
+			}
+			n := 0
+			if len(v) == 1 {
+				s, n = findCookie(v[0], b.name)
+			}
+			if n > 1 {
+				d.addErr("duplicate", "cookie sent more than once")
+				continue
+			}
+			if present = n == 1; present && !validCookieValue(s) {
+				d.addErr("syntax", "invalid cookie value")
+				continue
 			}
 		}
 		if !present {
@@ -238,13 +268,39 @@ func unescapeQuery(d *decodeState, s string) (string, bool) {
 var movedHeaders = map[string]string{"Host": "Host", "Transfer-Encoding": "TransferEncoding"}
 
 func checkHeaderName(name, where string) string {
-	valid := name != "" && !strings.ContainsFunc(name, func(c rune) bool {
-		return !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.ContainsRune("!#$%&'*+-.^_`|~", c))
-	})
-	if !valid {
+	if !isToken(name) {
 		panic(fmt.Errorf("rally: %q is not a valid header name (%s)", name, where))
 	}
 	return http.CanonicalHeaderKey(name)
+}
+
+func isToken(name string) bool {
+	return name != "" && !strings.ContainsFunc(name, func(c rune) bool {
+		return !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.ContainsRune("!#$%&'*+-.^_`|~", c))
+	})
+}
+
+func findCookie(header, name string) (value string, n int) {
+	for header != "" {
+		var pair string
+		pair, header, _ = strings.Cut(header, ";")
+		if k, v, ok := strings.Cut(strings.TrimSpace(pair), "="); ok && k == name {
+			value, n = v, n+1
+		}
+	}
+	return value, n
+}
+
+func validCookieValue(v string) bool {
+	if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+		v = v[1 : len(v)-1]
+	}
+	for i := range len(v) {
+		if c := v[i]; c < 0x21 || c > 0x7e || c == '"' || c == ',' || c == ';' || c == '\\' {
+			return false
+		}
+	}
+	return true
 }
 
 func queryKeyIs(raw, key string) bool {

@@ -20,6 +20,7 @@ type protoIn struct {
 	S    string   `query:"s" description:"Any text." example:"a b"`
 	B    bool     `query:"b"`
 	H    string   `header:"X-Thing"`
+	C    string   `cookie:"c"`
 }
 
 type protoOut struct {
@@ -29,6 +30,7 @@ type protoOut struct {
 	S    string   `json:"s"`
 	B    bool     `json:"b"`
 	H    string   `json:"h"`
+	C    string   `json:"c"`
 }
 
 type protoBody struct {
@@ -54,7 +56,7 @@ func protoAPI() (*http.ServeMux, *rally.API) {
 	api := rally.New(mux, rally.Config{MaxBodyBytes: 1000})
 	rally.Register(api, rally.Operation{Method: http.MethodGet, Path: "/q", OperationID: "q"},
 		func(_ context.Context, in *protoIn) (*struct{ Body protoOut }, error) {
-			return &struct{ Body protoOut }{protoOut{in.Tags, in.N, in.F, in.S, in.B, in.H}}, nil
+			return &struct{ Body protoOut }{protoOut{in.Tags, in.N, in.F, in.S, in.B, in.H, in.C}}, nil
 		})
 	rally.Register(api, rally.Operation{Method: http.MethodPost, Path: "/b", OperationID: "b"},
 		func(_ context.Context, in *struct{ Body protoBody }) (*struct{ Body protoBodyOut }, error) {
@@ -123,6 +125,11 @@ func TestProtocol(t *testing.T) {
 		{row: "4.10", method: "GET", target: "/q?n=%2B2", status: 400, want: `"parameter":"n"`},
 		{row: "5.2", method: "GET", target: "/q", header: map[string][]string{"X-Thing": {"a", "b"}}, status: 400, want: `"code":"duplicate"`},
 		{row: "5.3", method: "GET", target: "/q", header: map[string][]string{"X-Thing": {""}}, status: 200, want: `"h":""`},
+		{row: "5.4", method: "GET", target: "/q", header: map[string][]string{"Cookie": {`x=1; c="a%20b"`}}, status: 200, want: `"c":"\"a%20b\""`},
+		{row: "5.5", method: "GET", target: "/q", header: map[string][]string{"Cookie": {"c=a; c=b"}}, status: 400, want: `"code":"duplicate"`},
+		{row: "5.5", method: "GET", target: "/q", header: map[string][]string{"Cookie": {"c=a", "x=b"}}, status: 400, want: `"code":"duplicate"`},
+		{row: "5.6", method: "GET", target: "/q", header: map[string][]string{"Cookie": {"x=a b; c=ok"}}, status: 200, want: `"c":"ok"`},
+		{row: "5.6", method: "GET", target: "/q", header: map[string][]string{"Cookie": {"c=a b"}}, status: 400, want: `"in":"cookie","parameter":"c"`},
 		{row: "6.1", method: "POST", target: "/b", ct: "text/plain", body: `{"age":1}`, status: 415},
 		{row: "6.1", method: "POST", target: "/b", ct: "application/merge-patch+json", body: `{"age":1}`, status: 200},
 		{row: "6.2", method: "POST", target: "/b", body: `{"age":1}`, status: 415},
