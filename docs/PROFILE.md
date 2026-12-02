@@ -16,7 +16,7 @@ This file is the specification of rally: every behaviour visible to a client or 
 
 **Status**: ✅ conforms, checked by the test named in the row.
 
-**References.** RFC 8259 (JSON), RFC 7493 (I-JSON), RFC 3339 (date-time), RFC 3986 (URI), RFC 9110 (HTTP semantics), RFC 9457 (problem details), RFC 6901 (JSON Pointer), RFC 6839 (+json), RFC 9562 (UUID), RFC 10008 (QUERY), [JSON Schema 2020-12](https://json-schema.org/specification-links#2020-12) Core and Validation, [OpenAPI 3.2.1](https://spec.openapis.org/oas/v3.2.1.html) and [3.1.2](https://spec.openapis.org/oas/v3.1.2.html), [WHATWG URL](https://url.spec.whatwg.org/#urlencoded-parsing). RFC texts: `https://www.rfc-editor.org/rfc/rfcNNNN`.
+**References.** RFC 8259 (JSON), RFC 7493 (I-JSON), RFC 3339 (date-time), RFC 3986 (URI), RFC 9110 (HTTP semantics), RFC 9457 (problem details), RFC 6901 (JSON Pointer), RFC 6839 (+json), RFC 9562 (UUID), RFC 10008 (QUERY), [JSON Schema 2020-12](https://json-schema.org/specification-links#2020-12) Core and Validation, [OpenAPI 3.2.1](https://spec.openapis.org/oas/v3.2.1.html), [WHATWG URL](https://url.spec.whatwg.org/#urlencoded-parsing). RFC texts: `https://www.rfc-editor.org/rfc/rfcNNNN`.
 
 **Test suites** (`tests/spec/`, in the separate `tests` module so that rally keeps no dependency): JSONTestSuite (318 documents), JSON-Schema-Test-Suite (2020-12 cases that Go types can express), RFC 3339 vectors, and a document-against-behaviour check: every instance sent to rally is also validated against the schema rally documents, by an independent validator (santhosh-tekuri/jsonschema, ECMAScript patterns evaluated by V8 through Node). They disagree only on the rows listed in 10.3. `TestProfile` checks that every row names tests that exist. The regex reference is Node: `TestJSONSchemaSuite` skips the pattern cases without it, and says so.
 
@@ -36,13 +36,13 @@ This file is the specification of rally: every behaviour visible to a client or 
 | 1.10 | Bodies over `MaxBodyBytes` (1 MiB by default) get a 413. | RFC 9110 §15.5.14 | P | `TestProtocol`, `TestBodyReading` | ✅ |
 | 1.11 | Every problem is reported, up to 100, in one response. | — | P | `TestProtocol`, `TestDecodeMaxErrors` | ✅ |
 | 1.12 | `minProperties` and `maxProperties` apply to maps; every map in a request body needs `maxProperties` (members past it are skipped, not decoded), as every list needs `maxItems` (row 11.3). | JSON Schema Validation §6.5.1, §6.5.2 | R, P | `TestExclusiveBoundsAndMultipleOf`, `TestJSONSchemaSuite` | ✅ |
-| 1.13 | A body is required unless `Body` is a pointer; an optional body may be absent or `null` (the field is nil), and `required:"true"` on a pointer body rejects both. The document says the same (`required`, nullable or not). | OAS 3.1.2 Request Body Object (`required`) | R | `TestBodies` | ✅ |
+| 1.13 | A body is required unless `Body` is a pointer; an optional body may be absent or `null` (the field is nil), and `required:"true"` on a pointer body rejects both. The document says the same (`required`, nullable or not). | OAS 3.2.1 Request Body Object (`required`) | R | `TestBodies` | ✅ |
 
 ## 2. Numbers
 
 | # | Behaviour | Reference | Class | Test | Status |
 |---|---|---|---|---|---|
-| 2.1 | An integer field accepts any number with a zero fractional part: `1.0`, `1e2`, `0.5e1`; `1.5` is a `type` error. | JSON Schema Validation §6.1.1; OAS 3.1.2 Appendix B ("a convenience defined mathematically") | R | `TestJSONSchemaSuite` (`type.json`), `TestProtocol`, `TestDecodeScalars` | ✅ |
+| 2.1 | An integer field accepts any number with a zero fractional part: `1.0`, `1e2`, `0.5e1`; `1.5` is a `type` error. | JSON Schema Validation §6.1.1; OAS 3.2.1 Data Types ("a convenience defined mathematically") | R | `TestJSONSchemaSuite` (`type.json`), `TestProtocol`, `TestDecodeScalars` | ✅ |
 | 2.2 | A number outside the range of its Go type is rejected; the document gives the range (`minimum`/`maximum`, including for `int64` and `uint64`). | RFC 7493 §2.2; Go types | A | `TestJSONSchemaSuite` (`optional/bignum.json`), `TestProtocol` | ✅ |
 | 2.3 | `minimum`, `maximum` and `enum` compare the exact decimal value written by the client, not its float64 rounding. | JSON Schema Validation §6.2.2-§6.2.5, §6.1.2 | R | `TestJSONSchemaSuite` (`optional/bignum.json`), `FuzzDecimal` | ✅ |
 | 2.4 | Rule values in the document are written exactly as in the tag (`0.123456789123456789`, not `0.12345678912345679`). | the document says what is enforced | R | `TestJSONSchemaSuite` (document against behaviour) | ✅ |
@@ -67,32 +67,32 @@ This file is the specification of rally: every behaviour visible to a client or 
 
 ## 4. Query parameters
 
-OpenAPI 3.1.2, Parameter Object, [URL Percent-Encoding](https://spec.openapis.org/oas/v3.1.2.html#url-percent-encoding): query strings MUST parse and percent-decode with the RFC 1866 `application/x-www-form-urlencoded` rules, including `+` as a space (3.2.1 names the WHATWG URL Standard, which agrees on these points).
+OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v3.2.1.html#appendix-e-percent-encoding-and-form-media-types): query strings follow the `application/x-www-form-urlencoded` rules of the WHATWG URL Standard, including `+` as a space (OpenAPI 3.1 named RFC 1866, which agrees on these points).
 
 | # | Behaviour | Reference | Class | Test | Status |
 |---|---|---|---|---|---|
-| 4.1 | `+` is a space; `%2B` is a plus. | OAS 3.1.2 URL Percent-Encoding (MUST, RFC 1866 rules) | R | `TestProtocol`, `FuzzQuery` | ✅ |
-| 4.2 | A list parameter is sent as repeated keys, `?tag=a&tag=b` (`style: form`, `explode: true`); `tag[]` is an unknown parameter. | OAS 3.1.2 Parameter Object (`form`, `explode` true by default); followed by URLSearchParams, requests, httpx, Go, Dart, dio, OkHttp, Retrofit, Spring, openapi-generator, hey-api, openapi-fetch | C | `TestProtocol`, `TestParams` | ✅ |
+| 4.1 | `+` is a space; `%2B` is a plus. | OAS 3.2.1 Appendix E (WHATWG URL form-urlencoded rules) | R | `TestProtocol`, `FuzzQuery` | ✅ |
+| 4.2 | A list parameter is sent as repeated keys, `?tag=a&tag=b` (`style: form`, `explode: true`); `tag[]` is an unknown parameter. | OAS 3.2.1 Parameter Object (`form`, `explode` true by default); followed by URLSearchParams, requests, httpx, Go, Dart, dio, OkHttp, Retrofit, Spring, openapi-generator, hey-api, openapi-fetch | C | `TestProtocol`, `TestParams` | ✅ |
 | 4.3 | A scalar parameter present twice is a 400 (`duplicate`). | silent in OAS and RFCs; frameworks disagree (first, last, joined) | S | `TestProtocol`, `TestMalformedQueries` | ✅ |
 | 4.4 | An unknown parameter is a 400 (`additionalProperties`). | silent in OAS; Azure (DO fail), Zalando #109 (SHOULD), JSON:API (MUST) | S | `TestProtocol`, `TestMalformedQueries` | ✅ |
 | 4.5 | A malformed percent-encoding (`%zz`) is a 400. | RFC 3986 §2.1 (WHATWG would keep it literally) | S | `TestProtocol`, `TestMalformedQueries` | ✅ |
 | 4.6 | Text that is not UTF-8 after decoding is a 400. | WHATWG would replace it with U+FFFD; strict option | S | `TestProtocol`, `TestMalformedQueries` | ✅ |
-| 4.7 | `;` is ordinary data: `?n=1;x=2` is `n` = `1;x=2`. | RFC 1866 §8.2.1, which OAS 3.1.2 requires, separates pairs with `&` only (so does WHATWG; Go's `url.ParseQuery` rejects `;`) | R | `TestProtocol`, `TestIntegerParameters`, `FuzzQuery` | ✅ |
-| 4.8 | `?q=` is the empty string: valid for a string, a 400 for any other type. `allowEmptyValue` is not used. | OAS 3.1.2 (`allowEmptyValue` NOT RECOMMENDED); Google APIs answer 400 for an empty integer | S | `TestProtocol` | ✅ |
+| 4.7 | `;` is ordinary data: `?n=1;x=2` is `n` = `1;x=2`. | WHATWG URL application/x-www-form-urlencoded parsing, which OAS 3.2.1 names, separates pairs with `&` only (so did RFC 1866 §8.2.1; Go's `url.ParseQuery` rejects `;`) | R | `TestProtocol`, `TestIntegerParameters`, `FuzzQuery` | ✅ |
+| 4.8 | `?q=` is the empty string: valid for a string, a 400 for any other type. `allowEmptyValue` is not used. | OAS 3.2.1 (`allowEmptyValue` NOT RECOMMENDED); Google APIs answer 400 for an empty integer | S | `TestProtocol` | ✅ |
 | 4.9 | Booleans are `true` or `false`, nothing else. | no standard (OAS 3.2.1 says so); Azure guidelines: `true`/`false` | S | `TestProtocol`, `TestParamErrors` | ✅ |
-| 4.10 | Numbers in parameters use the JSON number grammar (no `+`, no leading zeros), and an integer parameter accepts `2.0` and `2e0`, as a body does (row 2.1). | RFC 8259 §6 (a choice: there is no standard for numbers in URLs); OAS 3.1.2 Appendix B (integer is mathematical) | S | `TestProtocol`, `TestIntegerParameters` | ✅ |
+| 4.10 | Numbers in parameters use the JSON number grammar (no `+`, no leading zeros), and an integer parameter accepts `2.0` and `2e0`, as a body does (row 2.1). | RFC 8259 §6 (a choice: there is no standard for numbers in URLs); OAS 3.2.1 Data Types (integer is mathematical) | S | `TestProtocol`, `TestIntegerParameters` | ✅ |
 
 ## 5. Path, header and cookie parameters
 
 | # | Behaviour | Reference | Class | Test | Status |
 |---|---|---|---|---|---|
-| 5.1 | Path parameters are percent-decoded once by ServeMux and always required. | OAS 3.1.2 Parameter Object (path parameters required) | R | `TestProtocol` | ✅ |
+| 5.1 | Path parameters are percent-decoded once by ServeMux and always required. | OAS 3.2.1 Parameter Object (path parameters required) | R | `TestProtocol` | ✅ |
 | 5.2 | A header parameter sent in several field lines is a 400 (`duplicate`). | RFC 9110 §5.3 (a sender MUST NOT repeat a field that is not a list) | S | `TestProtocol`, `TestMalformedQueries` | ✅ |
 | 5.3 | An empty header is the empty value, as `?q=` (row 4.8). | RFC 9110 §5.5 (empty field values are legal) | R | `TestProtocol` | ✅ |
-| 5.4 | A cookie parameter is the value of the pair with its name in the `Cookie` header, as sent: not percent-decoded, and surrounding double quotes are part of the value. Names are compared exactly. | RFC 6265 §4.1.1 (the cookie-value production includes the double quotes), §5.2 (user agents store the value as received, stripping whitespace only; only attribute names are case-insensitive), §5.4; OAS 3.1.2 Appendix D (percent-encoding is not appropriate for cookies) | R | `TestProtocol`, `TestCookies` | ✅ |
+| 5.4 | A cookie parameter is the value of the pair with its name in the `Cookie` header, as sent: not percent-decoded, and surrounding double quotes are part of the value. Names are compared exactly. | RFC 6265 §4.1.1 (the cookie-value production includes the double quotes), §5.2 (user agents store the value as received, stripping whitespace only; only attribute names are case-insensitive), §5.4; OAS 3.2.1 Parameter Object ("any apparent percent-encoding MUST NOT be decoded" for `style: cookie`) | R | `TestProtocol`, `TestCookies` | ✅ |
 | 5.5 | A cookie parameter whose name appears twice in the `Cookie` header is a 400 (`duplicate`); so is each cookie parameter when the request has several `Cookie` fields (net/http merges the HTTP/2 ones first). | RFC 6265 §4.2.2 (servers SHOULD NOT rely on the order of same-name cookies), §5.4 (a user agent MUST NOT send several `Cookie` fields); RFC 9113 §8.2.3 | S | `TestProtocol`, `TestCookies` | ✅ |
 | 5.6 | A cookie parameter whose value is not a cookie-value is a 400 (`syntax`). Cookies that are not parameters are ignored, whatever they hold: other applications of the host and its parent domains set them too. | RFC 6265 §4.1.1 (cookie-octet excludes space, `"`, `,`, `;`, `\`, controls), §8.5, §8.6 | S | `TestProtocol`, `TestCookies` | ✅ |
-| 5.7 | Cookie parameters are documented with `content: text/plain` and their schema. | OAS 3.1.2 Parameter Object ("Using content with a text/plain media type is RECOMMENDED for in: \"cookie\"") | S | `TestCookies`, `TestProtocol` | ✅ |
+| 5.7 | Cookie parameters are documented with `style: cookie` and their schema. | OAS 3.2.1 Parameter Object (`style: "cookie"` SHOULD be used with `in: "cookie"`) | R | `TestCookies`, `TestProtocol` | ✅ |
 
 ## 6. Content negotiation
 
@@ -111,7 +111,7 @@ OpenAPI 3.1.2, Parameter Object, [URL Percent-Encoding](https://spec.openapis.or
 | 7.1 | A path that exists with other methods gets a 405 with the complete `Allow` list. | RFC 9110 §15.5.6 (MUST send Allow) | R | `TestProtocol`, `TestUnknownRoutes` | ✅ |
 | 7.2 | `HEAD` is served for every `GET`, without a body. | RFC 9110 §9.1, §9.3.2 | R | `TestProtocol` | ✅ |
 | 7.3 | `OPTIONS` on an existing path gets a 204 with `Allow`; CORS preflights are left to a middleware wrapping the mux. | RFC 9110 §9.3.7 (servers need not implement OPTIONS; when they do, they SHOULD send Allow) | S | `TestProtocol`, `TestUnknownRoutes` | ✅ |
-| 7.4 | `QUERY` operations can be registered only hidden: OpenAPI 3.1 cannot document them (row 10.1). | RFC 10008; OAS 3.1.2 has no `query` field | P | `TestProtocol`, `TestRegistrationPanics` | ✅ |
+| 7.4 | `QUERY` operations are documented under the `query` field of their path. Methods without a field of their own (`additionalOperations`) panic unless the operation is hidden. | RFC 10008; OAS 3.2.1 Path Item Object (`query`) | R | `TestProtocol`, `TestRegistrationPanics` | ✅ |
 | 7.5 | A path ending with `/` panics at registration (no redirect, no subtree). | rally policy; Go 1.26 redirects with 307 | P | `TestRegistrationPanics` | ✅ |
 
 ## 8. Responses
@@ -137,13 +137,13 @@ OpenAPI 3.1.2, Parameter Object, [URL Percent-Encoding](https://spec.openapis.or
 
 | # | Behaviour | Reference | Class | Test | Status |
 |---|---|---|---|---|---|
-| 10.1 | The document is OpenAPI 3.1.2. | OAS 3.1.2; see the note below | C | `TestDocumentServed` | ✅ |
-| 10.2 | The document validates against the official schema (`schema-base`, with the dialect, so that schemas are checked too). | OAS schema 3.1 `2026-11-05`, dialect `2024-11-10` | R | `TestJSONSchemaSuite`, `TestResponsesMatchDocument` | ✅ |
+| 10.1 | The document is OpenAPI 3.2.1. | OAS 3.2.1; see the note below | P | `TestDocumentServed` | ✅ |
+| 10.2 | The document validates against the official schema (`schema-base`, with the dialect, so that schemas are checked too). | OAS schema 3.2 `2026-11-12`, dialect `2026-02-26` | R | `TestJSONSchemaSuite`, `TestResponsesMatchDocument` | ✅ |
 | 10.3 | Every request body the server accepts validates against the documented schema, and every one it rejects does not, except the listed rows: class A (2.2 float overflow, 2.8, 3.5, 3.6, 3.7) and JSON text rules that schemas cannot express (1.4). Parameters are not compared. | the document says what is enforced | R | `TestJSONSchemaSuite`, `TestProtocol`, `TestRFC3339` | ✅ |
 | 10.4 | Each response sent validates against the documented response schema. | idem | R | `TestResponsesMatchDocument` | ✅ |
-| 10.5 | `description` documents a body field, a parameter or a response header; `example` gives one value, checked against the rules of its field at registration and written as JSON Schema `examples`. | JSON Schema Validation §9.1, §9.5; OAS 3.1.2 Parameter Object, Header Object | R | `TestDescriptionsExamplesAndResponseEnums`, `TestRegistrationPanics` | ✅ |
+| 10.5 | `description` documents a body field, a parameter or a response header; `example` gives one value, checked against the rules of its field at registration and written as JSON Schema `examples`. | JSON Schema Validation §9.1, §9.5; OAS 3.2.1 Parameter Object, Header Object | R | `TestDescriptionsExamplesAndResponseEnums`, `TestRegistrationPanics` | ✅ |
 
-**Note on 10.1.** OpenAPI 3.2 can declare `QUERY`; 3.1 cannot (its schema rejects a `query` key). But openapi-generator (all its generators, through swagger-parser), @apidevtools/swagger-parser and openapi-python-client refuse any document whose version is 3.2, even one that uses only 3.1 features; Scalar, Swagger UI, Redoc, oapi-codegen, ogen, orval, hey-api, openapi-typescript and swagger_dart_code_generator accept it (tested 2026-11-23). rally therefore writes 3.1.2, which every tool reads.
+**Note on 10.1.** OpenAPI 3.2 describes what 3.1 cannot: `QUERY` operations, cookies without percent-encoding (`style: cookie`) and event streams (`itemSchema`). The cost is tooling: on 2026-11-23, openapi-generator (all its generators, through swagger-parser), @apidevtools/swagger-parser and openapi-python-client refused any document whose version is 3.2, while Scalar, Swagger UI, Redoc, oapi-codegen, ogen, orval, hey-api, openapi-typescript and swagger_dart_code_generator accepted one. That test used 3.1 features only; generators have not been run on a document that uses 3.2 features.
 
 ## 11. Registration (rally policy)
 

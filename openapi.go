@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 )
 
-// Info is the info object of the OpenAPI document. Fields follow the OpenAPI 3.1 object of the same name.
+// Info is the info object of the OpenAPI document. Fields follow the OpenAPI 3.2 object of the same name.
 type Info struct {
 	Title          string   `json:"title"`
 	Summary        string   `json:"summary,omitempty"`
@@ -16,48 +16,48 @@ type Info struct {
 	Version        string   `json:"version"`
 }
 
-// Contact is the contact information of the API. Fields follow the OpenAPI 3.1 object of the same name.
+// Contact is the contact information of the API. Fields follow the OpenAPI 3.2 object of the same name.
 type Contact struct {
 	Name  string `json:"name,omitempty"`
 	URL   string `json:"url,omitempty"`
 	Email string `json:"email,omitempty"`
 }
 
-// License is the license of the API. Fields follow the OpenAPI 3.1 object of the same name.
+// License is the license of the API. Fields follow the OpenAPI 3.2 object of the same name.
 type License struct {
 	Name       string `json:"name"`
 	Identifier string `json:"identifier,omitempty"`
 	URL        string `json:"url,omitempty"`
 }
 
-// Server is a server of the API, as listed in the document. Fields follow the OpenAPI 3.1 object of the same name.
+// Server is a server of the API, as listed in the document. Fields follow the OpenAPI 3.2 object of the same name.
 type Server struct {
 	URL         string                     `json:"url"`
 	Description string                     `json:"description,omitempty"`
 	Variables   map[string]*ServerVariable `json:"variables,omitempty"`
 }
 
-// ServerVariable is a variable of a Server URL. Fields follow the OpenAPI 3.1 object of the same name.
+// ServerVariable is a variable of a Server URL. Fields follow the OpenAPI 3.2 object of the same name.
 type ServerVariable struct {
 	Enum        []string `json:"enum,omitempty"`
 	Default     string   `json:"default"`
 	Description string   `json:"description,omitempty"`
 }
 
-// Tag describes a tag used by operations. Fields follow the OpenAPI 3.1 object of the same name.
+// Tag describes a tag used by operations. Fields follow the OpenAPI 3.2 object of the same name.
 type Tag struct {
 	Name         string        `json:"name"`
 	Description  string        `json:"description,omitempty"`
 	ExternalDocs *ExternalDocs `json:"externalDocs,omitempty"`
 }
 
-// ExternalDocs links to documentation outside the document. Fields follow the OpenAPI 3.1 object of the same name.
+// ExternalDocs links to documentation outside the document. Fields follow the OpenAPI 3.2 object of the same name.
 type ExternalDocs struct {
 	Description string `json:"description,omitempty"`
 	URL         string `json:"url"`
 }
 
-// SecurityScheme is a security scheme of the API (http, apiKey, oauth2, openIdConnect). Fields follow the OpenAPI 3.1 object of the same name.
+// SecurityScheme is a security scheme of the API (http, apiKey, oauth2, openIdConnect). Fields follow the OpenAPI 3.2 object of the same name.
 type SecurityScheme struct {
 	Type             string      `json:"type"`
 	Description      string      `json:"description,omitempty"`
@@ -69,7 +69,7 @@ type SecurityScheme struct {
 	OpenIDConnectURL string      `json:"openIdConnectUrl,omitempty"`
 }
 
-// OAuthFlows lists the OAuth flows of a SecurityScheme. Fields follow the OpenAPI 3.1 object of the same name.
+// OAuthFlows lists the OAuth flows of a SecurityScheme. Fields follow the OpenAPI 3.2 object of the same name.
 type OAuthFlows struct {
 	Implicit          *OAuthFlow `json:"implicit,omitempty"`
 	Password          *OAuthFlow `json:"password,omitempty"`
@@ -77,7 +77,7 @@ type OAuthFlows struct {
 	AuthorizationCode *OAuthFlow `json:"authorizationCode,omitempty"`
 }
 
-// OAuthFlow is an OAuth flow and its scopes. Fields follow the OpenAPI 3.1 object of the same name.
+// OAuthFlow is an OAuth flow and its scopes. Fields follow the OpenAPI 3.2 object of the same name.
 type OAuthFlow struct {
 	AuthorizationURL string            `json:"authorizationUrl,omitempty"`
 	TokenURL         string            `json:"tokenUrl,omitempty"`
@@ -114,12 +114,12 @@ type opDoc struct {
 }
 
 type param struct {
-	Name        string                `json:"name"`
-	In          string                `json:"in"`
-	Description string                `json:"description,omitempty"`
-	Required    bool                  `json:"required,omitempty"`
-	Schema      *schema               `json:"schema,omitempty"`
-	Content     map[string]*mediaType `json:"content,omitempty"`
+	Name        string  `json:"name"`
+	In          string  `json:"in"`
+	Description string  `json:"description,omitempty"`
+	Required    bool    `json:"required,omitempty"`
+	Style       string  `json:"style,omitempty"`
+	Schema      *schema `json:"schema"`
 }
 
 type requestBody struct {

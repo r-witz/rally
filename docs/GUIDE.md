@@ -174,7 +174,7 @@ Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem (`a
 
 - Served at `Config.OpenAPIPath` (`/openapi.json`), with a [Scalar](https://github.com/scalar/scalar) reference at `Config.DocsPath` (`/docs`). Set `DocsPath` to `""` to drop the reference, `OpenAPIPath` to serve neither. `api.OpenAPIJSON()` returns the document, e.g. to commit it and diff it in CI.
 - The reference page loads Scalar from jsDelivr (pinned version, subresource integrity), so the browser needs internet access.
-- OpenAPI 3.1.2 (JSON Schema 2020-12), checked against the official schema. A `QUERY` operation must be hidden, as OpenAPI 3.1 cannot describe it.
+- OpenAPI 3.2.1 (JSON Schema 2020-12), checked against the official schema. `QUERY` operations are documented; a method OpenAPI has no field for must be hidden. Some tools do not read OpenAPI 3.2 yet: openapi-generator, swagger-parser and openapi-python-client refused it when tested on 2026-11-23 ([profile](PROFILE.md), row 10.1).
 - Named structs become components (`Page[User]` becomes `PageUser`); anonymous bodies are named after their operation (`CreateNoteRequest`).
 - Request schemas show `required`, rules and defaults as the decoder applies them. Response schemas mark as `required` what is always written and list `enum`s, which are enforced. A pointer without `omitempty` is nullable; nil slices and maps are sent as `[]` and `{}`.
 - Every status rally sends is documented: 400 and 500 on every operation, 406 with a response body, 413, 415 and 422 with a request body, plus your `DefaultStatus`, `Statuses` and `Errors`.

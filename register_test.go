@@ -416,8 +416,8 @@ func TestRegistrationPanics(t *testing.T) {
 		{"undeclared security scheme", `security scheme "oauth", which is not in Config.SecuritySchemes`, func(api *API) {
 			Register(api, Operation{Method: http.MethodGet, Path: "/x", OperationID: "get-x", Security: []map[string][]string{{"oauth": nil}}}, noop)
 		}},
-		{"documented QUERY", "OpenAPI cannot document the method QUERY", func(api *API) {
-			Register(api, Operation{Method: "QUERY", Path: "/search", OperationID: "search"}, noop)
+		{"method OpenAPI cannot document", "OpenAPI cannot document the method PURGE", func(api *API) {
+			Register(api, Operation{Method: "PURGE", Path: "/cache", OperationID: "purge"}, noop)
 		}},
 		{"path ending with a slash", "matches every path below it", func(api *API) {
 			Register(api, Operation{Method: http.MethodGet, Path: "/items/", OperationID: "get-items"}, noop)

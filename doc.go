@@ -1,5 +1,5 @@
 // Package rally builds strict JSON HTTP APIs on net/http from typed Go
-// handlers, and generates their OpenAPI 3.1.2 document from the same code.
+// handlers, and generates their OpenAPI 3.2.1 document from the same code.
 //
 // Each operation is analyzed once, when it is registered: misuse panics there
 // with the fix in the message, and each type gets functions that bind its

@@ -118,7 +118,7 @@ type plan struct {
 
 var registration sync.Mutex
 
-var docMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+var docMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace", "query"}
 
 func (a *API) compile(op *Operation, in, out reflect.Type) *plan {
 	registration.Lock()

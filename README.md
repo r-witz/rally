@@ -16,7 +16,7 @@ rally turns typed Go handlers into `net/http` routes. Every request is checked a
 
 - **Fast.** In process, about 3 times faster than Gin, 3 to 6 times faster than Huma, and even faster than plain `encoding/json` without any validation ([benchmarks](#performance)).
 - **Strict.** Bad requests never reach your handler. Unknown fields, duplicate keys, wrong types and broken rules are rejected, with every problem listed and located.
-- **Documented.** An OpenAPI 3.1 document and a reference page, generated from your types, ready for client generators.
+- **Documented.** An OpenAPI 3.2 document and a reference page, generated from your types.
 - **Small.** Plain `net/http`, no dependencies, no code generation step.
 
 ## Example
