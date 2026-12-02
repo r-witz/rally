@@ -6,7 +6,7 @@ Everything rally does, feature by feature. The [README](../README.md) has the ov
 - [Validation tags](#validation-tags) · [Documentation tags](#documentation-tags)
 - [What is rejected](#what-is-rejected) · [Errors](#errors)
 - [The OpenAPI document](#the-openapi-document)
-- [Middlewares and groups](#middlewares-and-groups) · [Recipes](#recipes) · [Limits](#limits)
+- [Middlewares and groups](#middlewares-and-groups) · [Files](#files) · [Recipes](#recipes) · [Limits](#limits)
 
 ## Operations
 
@@ -194,16 +194,52 @@ rally.Register(v1, rally.Operation{Method: http.MethodPost, Path: "/items", Oper
 
 A middleware passes values to handlers through the request context (`r.WithContext`), and reports errors in the API's format with `api.WriteError`.
 
+## Files
+
+rally does not carry files, in either direction, by design. The API authorizes, and the client moves the bytes directly to or from the storage (S3, Google Cloud Storage, Azure Blob Storage...) through a short-lived signed URL: the [Valet Key pattern](https://learn.microsoft.com/azure/architecture/patterns/valet-key). Your servers spend no CPU, memory or bandwidth on transfers, and files get what storages already handle: large sizes, resumable and parallel uploads, CDNs. The API keeps what it does well: validating requests and documenting them.
+
+**Uploads** take two operations. The first validates what the client wants to send and returns a URL signed for that content type and size; the client sends the file to that URL; the second checks the stored object before the API uses it.
+
+```go
+type NewFile struct {
+	Name        string `json:"name" maxLength:"255"`
+	ContentType string `json:"contentType" enum:"image/png,image/jpeg"`
+	Size        int64  `json:"size" minimum:"1" maximum:"10485760"`
+}
+
+type UploadTarget struct {
+	ID        string    `json:"id"`
+	UploadURL string    `json:"uploadUrl"` // signed for this content type and size
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+rally.Register(api, rally.Operation{Method: "POST", Path: "/files", OperationID: "create-file", DefaultStatus: http.StatusCreated},
+	func(ctx context.Context, in *struct{ Body NewFile }) (*struct{ Body UploadTarget }, error) { ... })
+rally.Register(api, rally.Operation{Method: "POST", Path: "/files/{id}/complete", OperationID: "complete-file"},
+	func(ctx context.Context, in *struct{ ID string `path:"id"` }) (*struct{ Body FileInfo }, error) { ... })
+```
+
+**Downloads** return a signed URL, in a JSON body or as a redirect that browsers and `curl -L` follow:
+
+```go
+rally.Register(api, rally.Operation{Method: "GET", Path: "/files/{id}/content", OperationID: "get-file-content", DefaultStatus: http.StatusFound},
+	func(ctx context.Context, in *struct{ ID string `path:"id"` }) (*struct {
+		Location string `header:"Location"` // a signed URL, valid for a few minutes
+	}, error) { ... })
+```
+
+A route that must receive or send the bytes itself is a plain handler on the same mux (see [Recipes](#recipes)).
+
 ## Recipes
 
 **CORS.** rally answers `OPTIONS` itself from the pattern `/`, which group middlewares do not wrap: wrap the whole mux, `http.ListenAndServe(addr, cors(mux))`.
 
 **Timeouts.** rally limits body sizes but sets no deadlines: configure `ReadHeaderTimeout`, `ReadTimeout` and `WriteTimeout` on the `http.Server`.
 
-**Uploads, downloads, streaming.** rally handles JSON only. Register other routes on the same mux; they take precedence over rally's `/` fallback but are not in the document, and `api.WriteError` keeps their errors in the same format:
+**Streaming and other bodies.** rally handles JSON only. Register other routes (Server-Sent Events, WebSockets, forms) on the same mux; they take precedence over rally's `/` fallback but are not in the document, and `api.WriteError` keeps their errors in the same format:
 
 ```go
-mux.HandleFunc("POST /files", func(w http.ResponseWriter, r *http.Request) { /* multipart */ })
+mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) { /* text/event-stream */ })
 ```
 
 **Several APIs or a mount prefix.** One mux holds one API. Mount each under a parent mux, and put the prefix in `Config.Servers` so that the document's paths resolve. The reference page reads the document at `OpenAPIPath` as written, so turn it off under a prefix:
@@ -224,7 +260,8 @@ root.Handle("/admin/", http.StripPrefix("/admin", admin))
 rally is built for JSON APIs. It does not support:
 
 - routers other than `http.ServeMux`, and several APIs on one mux;
-- bodies other than JSON (forms, multipart, raw bytes), streaming responses, Server-Sent Events, WebSockets (see [Recipes](#recipes));
+- file uploads and downloads, by design: use signed URLs (see [Files](#files));
+- other bodies (forms, raw bytes), streaming responses, Server-Sent Events, WebSockets (see [Recipes](#recipes));
 - free-form JSON (`any`, `map[string]any`, `json.RawMessage`), `oneOf`/`anyOf`, custom `MarshalJSON`;
 - repeated response headers other than `Set-Cookie`: use a middleware;
 - `format`, `nullable`, `const` (use `enum`), `readOnly`, `writeOnly`, per-field `deprecated`;
