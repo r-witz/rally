@@ -73,7 +73,7 @@ func protoAPI() (*http.ServeMux, *rally.API) {
 		}) (*struct{ Body string }, error) {
 			return &struct{ Body string }{in.ID}, nil
 		})
-	rally.Register(api, rally.Operation{Method: "QUERY", Path: "/search", OperationID: "search", Hidden: true},
+	rally.Register(api, rally.Operation{Method: "QUERY", Path: "/search", OperationID: "search"},
 		func(_ context.Context, in *struct{ Body protoQuery }) (*struct{ Body protoBodyOut }, error) {
 			return &struct{ Body protoBodyOut }{protoBodyOut{Age: in.Body.Age}}, nil
 		})
@@ -92,9 +92,13 @@ func TestProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bodySchema, err := parseDocument(t, raw).schema("paths", "/b", "post", "requestBody", "content", "application/json", "schema")
+	doc := parseDocument(t, raw)
+	bodySchema, err := doc.schema("paths", "/b", "post", "requestBody", "content", "application/json", "schema")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := doc.schema("paths", "/search", "query", "requestBody", "content", "application/json", "schema"); err != nil {
+		t.Errorf("row 7.4: QUERY /search is not documented: %v", err)
 	}
 	type req struct {
 		row, method, target, ct, body string

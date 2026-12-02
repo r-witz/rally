@@ -17,7 +17,7 @@ func TestDocumentServed(t *testing.T) {
 	mux := newComplexAPI()
 	var doc map[string]any
 	w := do(mux, http.MethodGet, "/openapi.json", "")
-	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" || json.Unmarshal(w.Body.Bytes(), &doc) != nil || doc["openapi"] != "3.1.2" {
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" || json.Unmarshal(w.Body.Bytes(), &doc) != nil || doc["openapi"] != "3.2.1" {
 		t.Errorf("document: %d %v %s", w.Code, w.Header(), w.Body.String())
 	}
 	w = do(mux, http.MethodGet, "/docs", "")

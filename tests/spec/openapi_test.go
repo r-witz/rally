@@ -109,17 +109,17 @@ var (
 	oasErr    error
 )
 
-// oas31 returns the official OpenAPI 3.1 schema (with the base dialect, so
+// oas32 returns the official OpenAPI 3.2 schema (with the base dialect, so
 // that schemas inside the document are checked too).
-func oas31(t *testing.T) *jsonschema.Schema {
+func oas32(t *testing.T) *jsonschema.Schema {
 	t.Helper()
 	oasOnce.Do(func() {
 		c := jsonschema.NewCompiler()
 		for url, file := range map[string]string{
-			"https://spec.openapis.org/oas/3.1/schema/2026-11-05":      "schema_2026-11-05.json",
-			"https://spec.openapis.org/oas/3.1/schema-base/2026-11-05": "schema-base_2026-11-05.json",
-			"https://spec.openapis.org/oas/3.1/dialect/2024-11-10":     "dialect_2024-11-10.json",
-			"https://spec.openapis.org/oas/3.1/meta/2024-11-10":        "meta_2024-11-10.json",
+			"https://spec.openapis.org/oas/3.2/schema/2026-11-12":      "schema_2026-11-12.json",
+			"https://spec.openapis.org/oas/3.2/schema-base/2026-11-12": "schema-base_2026-11-12.json",
+			"https://spec.openapis.org/oas/3.2/dialect/2026-02-26":     "dialect_2026-02-26.json",
+			"https://spec.openapis.org/oas/3.2/meta/2026-02-26":        "meta_2026-02-26.json",
 		} {
 			f, err := os.Open("testdata/oas/" + file)
 			if err != nil {
@@ -137,7 +137,7 @@ func oas31(t *testing.T) *jsonschema.Schema {
 				return
 			}
 		}
-		oasSchema, oasErr = c.Compile("https://spec.openapis.org/oas/3.1/schema-base/2026-11-05")
+		oasSchema, oasErr = c.Compile("https://spec.openapis.org/oas/3.2/schema-base/2026-11-12")
 	})
 	if oasErr != nil {
 		t.Fatal(oasErr)
@@ -158,8 +158,8 @@ func parseDocument(t *testing.T, raw []byte) documented {
 	if err != nil {
 		t.Fatalf("document is not JSON: %v", err)
 	}
-	if err := oas31(t).Validate(doc); err != nil {
-		t.Errorf("document is not valid OpenAPI 3.1: %v", err)
+	if err := oas32(t).Validate(doc); err != nil {
+		t.Errorf("document is not valid OpenAPI 3.2: %v", err)
 	}
 	return documented{doc}
 }

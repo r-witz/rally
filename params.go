@@ -107,7 +107,7 @@ func newParamBinder(reg *registry, op *Operation, f reflect.StructField, index [
 	}
 	d := &param{Name: name, In: inNames[in], Description: f.Tag.Get("description"), Required: b.required, Schema: s}
 	if in == inCookie {
-		d.Content, d.Schema = map[string]*mediaType{"text/plain": {Schema: s}}, nil
+		d.Style = "cookie"
 	}
 	return b, d
 }
