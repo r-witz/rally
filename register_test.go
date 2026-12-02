@@ -151,8 +151,27 @@ func TestRegistrationPanics(t *testing.T) {
 		{"minProperties above maxProperties", "no value can pass them", registerBody[struct {
 			M map[string]int `json:"m" minProperties:"3" maxProperties:"2"`
 		}]},
-		{"cookie", "read cookies in a middleware", registerInput[struct {
-			S string `cookie:"s"`
+		{"cookie list", "only query parameters can be lists", registerInput[struct {
+			S []string `cookie:"s"`
+		}]},
+		{"invalid cookie name", `"a=b" is not a valid cookie name`, registerInput[struct {
+			S string `cookie:"a=b"`
+		}]},
+		{"Cookie header", "read each cookie with a cookie parameter", registerInput[struct {
+			H string `header:"cookie"`
+		}]},
+		{"cookie tag on a body field", "the cookie tag has no effect", registerBody[struct {
+			S string `json:"s" cookie:"s"`
+		}]},
+		{"Set-Cookie as a string", "must be a []*http.Cookie", registerOutput[struct {
+			C string `header:"Set-Cookie"`
+		}]},
+		{"Set-Cookie declared twice", "is declared twice", registerOutput[struct {
+			A []*http.Cookie `header:"Set-Cookie"`
+			B []*http.Cookie `header:"set-cookie"`
+		}]},
+		{"cookies in another header", "must be a string", registerOutput[struct {
+			C []*http.Cookie `header:"X-Cookies"`
 		}]},
 		{"pattern on a time", "tag pattern is not valid", registerBody[struct {
 			T time.Time `json:"t" pattern:"^2"`

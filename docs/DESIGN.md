@@ -18,7 +18,7 @@ How rally works, for contributors. The [README](../README.md) and the [guide](GU
 | `register.go` | `Register`, `Operation`, and `compile`, which turns an operation into its `plan` and its part of the document. |
 | `serve.go` | The request path: `ServeHTTP`, pooled state, `readInput`, `readBody`, `Accept` negotiation, `writeOutput`. |
 | `model.go` | Type kinds, JSON fields of a struct, tag checking (allowed, unsupported, misspelled). |
-| `params.go` | Path, query and header parameters: query parsing, binders, setters. |
+| `params.go` | Path, query, header and cookie parameters: query and cookie parsing, binders, setters. |
 | `validate.go` | Rules parsed from tags, satisfiability checks, the scalar setters shared by parameters and JSON. |
 | `number.go` | Exact decimal values of JSON numbers, for integers written `1.0` or `1e2` and for exact bound and enum comparisons. |
 | `json_decode.go` | The scanner and per-type decoders, which validate while decoding. |

@@ -282,13 +282,12 @@ var (
 	bodyTags           = slices.Concat([]string{"required"}, ruleTags)
 	responseHeaderTags = slices.Concat([]string{"header"}, docTags)
 	ignoredTags        = []string{"json"}
-	knownTags          = slices.Concat([]string{"path", "query", "header", "required"}, fieldTags)
+	knownTags          = slices.Concat([]string{"path", "query", "header", "cookie", "required"}, fieldTags)
 )
 
 var unsupportedTags = map[string]string{
 	"format":               "use pattern; time.Time and uuid.UUID fields are documented with their format",
 	"nullable":             "a pointer accepts null, unless omitempty",
-	"cookie":               "read cookies in a middleware",
 	"additionalProperties": "unknown properties are always rejected",
 	"contentType":          "bodies are application/json",
 	"timeFormat":           "time.Time values are RFC 3339, use a string for another format",
