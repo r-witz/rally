@@ -107,7 +107,7 @@ And `/openapi.json` describes exactly what the server enforces, from the same ty
 go get github.com/r-witz/rally
 ```
 
-Go 1.27 or later. rally serves JSON APIs on `http.ServeMux`; what it does not do is listed in [Limits](docs/GUIDE.md#limits).
+Go 1.27 or later. rally serves JSON APIs on `http.ServeMux`; what it does not support, and why, is listed in [What rally does not support](docs/GUIDE.md#what-rally-does-not-support).
 
 ## Performance
 
