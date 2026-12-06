@@ -36,9 +36,7 @@ func (g *Group) Use(middlewares ...func(http.Handler) http.Handler) *Group {
 	registration.Lock()
 	defer registration.Unlock()
 	g.configure("Use")
-	if slices.ContainsFunc(middlewares, func(m func(http.Handler) http.Handler) bool { return m == nil }) {
-		panic("rally: Use got a nil middleware")
-	}
+	checkMiddlewares("Use", middlewares)
 	g.middlewares = append(g.middlewares, middlewares...)
 	return g
 }
@@ -56,6 +54,12 @@ func (g *Group) Errors(errs ...error) *Group {
 func (g *Group) configure(method string) {
 	if g.routes {
 		panic(fmt.Errorf("rally: call %s before adding routes to the group", method))
+	}
+}
+
+func checkMiddlewares(where string, middlewares []func(http.Handler) http.Handler) {
+	if slices.ContainsFunc(middlewares, func(m func(http.Handler) http.Handler) bool { return m == nil }) {
+		panic(fmt.Errorf("rally: %s got a nil middleware", where))
 	}
 }
 
@@ -128,13 +132,12 @@ func (e *entry) ServeHTTP(w http.ResponseWriter, r *http.Request) { e.h.ServeHTT
 func (r *Route) Use(middlewares ...func(http.Handler) http.Handler) *Route {
 	registration.Lock()
 	defer registration.Unlock()
-	if slices.ContainsFunc(middlewares, func(m func(http.Handler) http.Handler) bool { return m == nil }) {
-		panic(fmt.Errorf("rally: %s: Use got a nil middleware", r.route))
-	}
+	checkMiddlewares(r.route+": Use", middlewares)
 	r.middlewares = append(r.middlewares, middlewares...)
 	h := r.op
 	for i := len(r.middlewares) - 1; i >= 0; i-- {
-		if h = r.middlewares[i](h); isAuthenticator(h) {
+		h = r.middlewares[i](h)
+		if _, ok := h.(authenticator); ok {
 			panic(fmt.Errorf("rally: %s: put rally.Bearer on a group, api.Group().Use(rally.Bearer(check)), so that the route can read the user", r.route))
 		}
 	}
@@ -157,7 +160,6 @@ func (r *Route) Doc(text string) *Route {
 	registration.Lock()
 	defer registration.Unlock()
 	r.doc.Description = text
-	r.core.spec = nil
 	return r
 }
 
@@ -166,7 +168,6 @@ func (r *Route) Status(code int) *Route {
 	registration.Lock()
 	defer registration.Unlock()
 	r.plan.setStatus(r.route, r.doc, code)
-	r.core.spec = nil
 	return r
 }
 
@@ -175,7 +176,6 @@ func (r *Route) Deprecated() *Route {
 	registration.Lock()
 	defer registration.Unlock()
 	r.doc.Deprecated = true
-	r.core.spec = nil
 	return r
 }
 
@@ -277,7 +277,10 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 	r.addErrors(declared)
 
 	docPath := strings.ReplaceAll(strings.ReplaceAll(path, "...}", "}"), "{$}", "")
-	template := pathTemplate(docPath)
+	template := docPath
+	for _, name := range pathParams(docPath) {
+		template = strings.Replace(template, "{"+name+"}", "{}", 1)
+	}
 	if other, ok := c.templates[template]; ok && other != docPath {
 		panic(fmt.Errorf("rally: %s: OpenAPI cannot tell %s and %s apart, which differ only by parameter names: use the same names", route, docPath, other))
 	}
@@ -296,7 +299,6 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 	c.doc.Paths[docPath][docMethod] = doc
 	maps.Copy(reg.uses, reg.claims)
 	c.operationIDs[id] = route
-	c.spec = nil
 	r.op = newOp(p)
 	e.h = r.op
 	return r
@@ -307,7 +309,6 @@ func (r *Route) addErrors(ps []*problem) {
 		r.messages[p.Status] = append(r.messages[p.Status], p.Detail)
 		r.documentError(p.Status)
 	}
-	r.core.spec = nil
 }
 
 func (r *Route) documentError(code int) {
@@ -398,21 +399,6 @@ var cookiesType = reflect.TypeFor[[]*http.Cookie]()
 
 func bodiless(status int) bool {
 	return status == http.StatusNoContent || status == http.StatusResetContent || status == http.StatusNotModified
-}
-
-func pathTemplate(path string) string {
-	var b strings.Builder
-	for {
-		i := strings.IndexByte(path, '{')
-		j := strings.IndexByte(path, '}')
-		if i < 0 || j < i {
-			b.WriteString(path)
-			return b.String()
-		}
-		b.WriteString(path[:i])
-		b.WriteString("{}")
-		path = path[j+1:]
-	}
 }
 
 func (p *plan) compileInput(reg *registry, info *opInfo, doc *opDoc, t reflect.Type) {

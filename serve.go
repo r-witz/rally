@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"reflect"
 	"slices"
@@ -42,16 +41,10 @@ func (h *operationHandler[I, O]) ServeHTTP(w http.ResponseWriter, r *http.Reques
 var errNotAcceptable = newProblem(http.StatusNotAcceptable, "the response is application/json, which the Accept header excludes")
 
 func (p *plan) writeHandlerError(w http.ResponseWriter, r *http.Request, err error) {
-	pr := asProblem(err)
-	switch {
-	case pr == nil:
-		slog.Default().ErrorContext(r.Context(), "unhandled error", "method", r.Method, "path", r.URL.Path, "error", err)
-		pr = errUnexpected
-	case !slices.Contains(p.errStatuses, pr.Status):
-		slog.Default().ErrorContext(r.Context(), "undeclared error: list it in the route's Errors", "method", r.Method, "path", r.URL.Path, "error", err)
-		pr = errUnexpected
+	if pr := asProblem(err); pr != nil && !slices.Contains(p.errStatuses, pr.Status) {
+		err = fmt.Errorf("undeclared error, list it in the route's Errors: %v", err)
 	}
-	writeProblem(w, pr)
+	WriteError(w, r, err)
 }
 
 const maxQueryParams = 10000

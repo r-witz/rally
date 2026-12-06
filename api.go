@@ -44,7 +44,6 @@ type core struct {
 	config   Config
 	doc      *document
 	registry *registry
-	spec     []byte
 
 	operationIDs map[string]string
 	templates    map[string]string
@@ -108,14 +107,7 @@ func (a *API) OpenAPI() ([]byte, error) { return a.root.core.openAPI() }
 func (c *core) openAPI() ([]byte, error) {
 	registration.Lock()
 	defer registration.Unlock()
-	if c.spec == nil {
-		b, err := json.Marshal(c.doc)
-		if err != nil {
-			return nil, err
-		}
-		c.spec = b
-	}
-	return c.spec, nil
+	return json.Marshal(c.doc)
 }
 
 func (c *core) serveSpec(w http.ResponseWriter, r *http.Request) {

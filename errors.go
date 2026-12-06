@@ -41,12 +41,10 @@ func (e *ErrorDetail) Error() string {
 }
 
 type problem struct {
-	Type     string        `json:"type,omitempty"`     // URI of documentation for the error
-	Title    string        `json:"title,omitempty"`    // short summary of the problem type, the same for every occurrence
-	Status   int           `json:"status,omitempty"`   // HTTP status code
-	Detail   string        `json:"detail,omitempty"`   // explanation specific to this occurrence
-	Instance string        `json:"instance,omitempty"` // URI of this occurrence
-	Errors   []ErrorDetail `json:"errors,omitempty"`   // individual problems, e.g. validation errors
+	Title  string        `json:"title,omitempty"`
+	Status int           `json:"status,omitempty"`
+	Detail string        `json:"detail,omitempty"`
+	Errors []ErrorDetail `json:"errors,omitempty"`
 
 	header http.Header
 }
