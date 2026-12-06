@@ -42,20 +42,14 @@ type Note struct {
 	NoteInput
 }
 
+func createNote(ctx context.Context, in NoteInput) (Note, error) {
+	return Note{ID: 1, NoteInput: in}, nil
+}
+
 func main() {
-	mux := http.NewServeMux()
-	api := rally.New(mux, rally.DefaultConfig("Notes", "1.0.0"))
-
-	rally.Register(api, rally.Operation{
-		Method:        http.MethodPost,
-		Path:          "/notes",
-		OperationID:   "create-note",
-		DefaultStatus: http.StatusCreated,
-	}, func(ctx context.Context, in *struct{ Body NoteInput }) (*struct{ Body Note }, error) {
-		return &struct{ Body Note }{Note{ID: 1, NoteInput: in.Body}}, nil
-	})
-
-	http.ListenAndServe(":8888", mux) // OpenAPI at /openapi.json, reference at /docs
+	api := rally.New(rally.Config{Title: "Notes", Version: "1.0.0"})
+	api.Route("POST", "/notes", createNote)
+	http.ListenAndServe(":8888", api) // OpenAPI at /openapi.json, reference at /docs
 }
 ```
 
@@ -107,7 +101,7 @@ And `/openapi.json` describes exactly what the server enforces, from the same ty
 go get github.com/r-witz/rally
 ```
 
-Go 1.27 or later. rally serves JSON APIs on `http.ServeMux`; what it does not support, and why, is listed in [What rally does not support](docs/GUIDE.md#what-rally-does-not-support).
+Go 1.27 or later. An API is an `http.Handler`. What rally does not support, and why, is listed in [What rally does not support](docs/GUIDE.md#what-rally-does-not-support).
 
 ## Performance
 
@@ -124,7 +118,7 @@ On the smallest request (a `GET` returning a small object), the gap narrows to 1
 
 ## Documentation
 
-- **[Guide](docs/GUIDE.md)**: everything rally does, feature by feature: operations, parameters and bodies, validation tags, errors, the OpenAPI document, middlewares, recipes and limits.
+- **[Guide](docs/GUIDE.md)**: everything rally does, feature by feature: routes, parameters and bodies, validation tags, errors, the OpenAPI document, middlewares and authentication, recipes and limits.
 - **[pkg.go.dev](https://pkg.go.dev/github.com/r-witz/rally)**: the API reference, and runnable examples checked by `go test`.
 - **[Specification profile](docs/PROFILE.md)**: how rally applies JSON, JSON Schema, RFC 3339, HTTP and OpenAPI, row by row, each with the test that checks it.
 - **[Contributing](.github/CONTRIBUTING.md)** and **[design notes](docs/DESIGN.md)**.
