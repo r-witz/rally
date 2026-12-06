@@ -6,100 +6,32 @@ import (
 	"slices"
 )
 
-// Info is the info object of the OpenAPI document. Fields follow the OpenAPI 3.2 object of the same name.
-type Info struct {
-	Title          string   `json:"title"`
-	Summary        string   `json:"summary,omitempty"`
-	Description    string   `json:"description,omitempty"`
-	TermsOfService string   `json:"termsOfService,omitempty"`
-	Contact        *Contact `json:"contact,omitempty"`
-	License        *License `json:"license,omitempty"`
-	Version        string   `json:"version"`
-}
-
-// Contact is the contact information of the API. Fields follow the OpenAPI 3.2 object of the same name.
-type Contact struct {
-	Name  string `json:"name,omitempty"`
-	URL   string `json:"url,omitempty"`
-	Email string `json:"email,omitempty"`
-}
-
-// License is the license of the API. Fields follow the OpenAPI 3.2 object of the same name.
-type License struct {
-	Name       string `json:"name"`
-	Identifier string `json:"identifier,omitempty"`
-	URL        string `json:"url,omitempty"`
-}
-
-// Server is a server of the API, as listed in the document. Fields follow the OpenAPI 3.2 object of the same name.
-type Server struct {
-	URL         string                     `json:"url"`
-	Description string                     `json:"description,omitempty"`
-	Variables   map[string]*ServerVariable `json:"variables,omitempty"`
-}
-
-// ServerVariable is a variable of a Server URL. Fields follow the OpenAPI 3.2 object of the same name.
-type ServerVariable struct {
-	Enum        []string `json:"enum,omitempty"`
-	Default     string   `json:"default"`
-	Description string   `json:"description,omitempty"`
-}
-
-// Tag describes a tag used by operations. Fields follow the OpenAPI 3.2 object of the same name.
-type Tag struct {
-	Name         string        `json:"name"`
-	Description  string        `json:"description,omitempty"`
-	ExternalDocs *ExternalDocs `json:"externalDocs,omitempty"`
-}
-
-// ExternalDocs links to documentation outside the document. Fields follow the OpenAPI 3.2 object of the same name.
-type ExternalDocs struct {
+type info struct {
+	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
-	URL         string `json:"url"`
+	Version     string `json:"version"`
 }
 
-// SecurityScheme is a security scheme of the API (http, apiKey, oauth2, openIdConnect). Fields follow the OpenAPI 3.2 object of the same name.
-type SecurityScheme struct {
-	Type             string      `json:"type"`
-	Description      string      `json:"description,omitempty"`
-	Name             string      `json:"name,omitempty"`
-	In               string      `json:"in,omitempty"`
-	Scheme           string      `json:"scheme,omitempty"`
-	BearerFormat     string      `json:"bearerFormat,omitempty"`
-	Flows            *OAuthFlows `json:"flows,omitempty"`
-	OpenIDConnectURL string      `json:"openIdConnectUrl,omitempty"`
+type server struct {
+	URL string `json:"url"`
 }
 
-// OAuthFlows lists the OAuth flows of a SecurityScheme. Fields follow the OpenAPI 3.2 object of the same name.
-type OAuthFlows struct {
-	Implicit          *OAuthFlow `json:"implicit,omitempty"`
-	Password          *OAuthFlow `json:"password,omitempty"`
-	ClientCredentials *OAuthFlow `json:"clientCredentials,omitempty"`
-	AuthorizationCode *OAuthFlow `json:"authorizationCode,omitempty"`
-}
-
-// OAuthFlow is an OAuth flow and its scopes. Fields follow the OpenAPI 3.2 object of the same name.
-type OAuthFlow struct {
-	AuthorizationURL string            `json:"authorizationUrl,omitempty"`
-	TokenURL         string            `json:"tokenUrl,omitempty"`
-	RefreshURL       string            `json:"refreshUrl,omitempty"`
-	Scopes           map[string]string `json:"scopes"`
+type securityScheme struct {
+	Type   string `json:"type"`
+	Scheme string `json:"scheme"`
 }
 
 type document struct {
-	OpenAPI      string                `json:"openapi"`
-	Info         Info                  `json:"info"`
-	Servers      []*Server             `json:"servers,omitempty"`
-	Paths        map[string]pathItem   `json:"paths"`
-	Components   components            `json:"components"`
-	Security     []map[string][]string `json:"security,omitempty"`
-	Tags         []*Tag                `json:"tags,omitempty"`
-	ExternalDocs *ExternalDocs         `json:"externalDocs,omitempty"`
+	OpenAPI    string              `json:"openapi"`
+	Info       info                `json:"info"`
+	Servers    []server            `json:"servers,omitempty"`
+	Paths      map[string]pathItem `json:"paths"`
+	Components components          `json:"components"`
 }
 
 type components struct {
 	Schemas         map[string]*schema         `json:"schemas,omitempty"`
-	SecuritySchemes map[string]*SecurityScheme `json:"securitySchemes,omitempty"`
+	SecuritySchemes map[string]*securityScheme `json:"securitySchemes,omitempty"`
 }
 
 type opDoc struct {

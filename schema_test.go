@@ -48,17 +48,17 @@ func TestRequestResponseSchemas(t *testing.T) {
 			Visits int `json:"visits"`
 		} `json:"stats"`
 	}
-	mux, api := newAPI()
-	Register(api, Operation{Method: http.MethodPost, Path: "/pets", OperationID: "post-pets"}, func(ctx context.Context, in *struct{ Body petInput }) (*struct{ Body pet }, error) {
-		return &struct{ Body pet }{pet{ID: "1", petFields: in.Body.petFields}}, nil
+	api := newAPI()
+	api.Route(http.MethodPost, "/pets", func(ctx context.Context, in petInput) (pet, error) {
+		return pet{ID: "1", petFields: in.petFields}, nil
 	})
-	if w := do(mux, http.MethodPost, "/pets", `{"name":"Rex","secret":"s","owner":null}`); w.Code != http.StatusOK || w.Body.String() != `{"id":"1","name":"Rex","status":"available","owner":null,"stats":{"visits":0}}` {
+	if w := do(api, http.MethodPost, "/pets", `{"name":"Rex","secret":"s","owner":null}`); w.Code != http.StatusCreated || w.Body.String() != `{"id":"1","name":"Rex","status":"available","owner":null,"stats":{"visits":0}}` {
 		t.Errorf("%d %s", w.Code, w.Body.String())
 	}
-	if w := do(mux, http.MethodPost, "/pets", `{"id":"9","name":"Rex","secret":"s","owner":null}`); w.Code != http.StatusUnprocessableEntity {
+	if w := do(api, http.MethodPost, "/pets", `{"id":"9","name":"Rex","secret":"s","owner":null}`); w.Code != http.StatusUnprocessableEntity {
 		t.Errorf("a request field missing from the request type must be rejected: %d %s", w.Code, w.Body.String())
 	}
-	if got := slices.Sorted(maps.Keys(api.registry.schemas)); !slices.Equal(got, []string{"ErrorDetail", "ErrorModel", "owner", "ownerInput", "pet", "petInput"}) {
+	if got := slices.Sorted(maps.Keys(api.root.core.registry.schemas)); !slices.Equal(got, []string{"ErrorDetail", "Problem", "owner", "ownerInput", "pet", "petInput"}) {
 		t.Errorf("components %v", got)
 	}
 	want := map[string]string{
@@ -71,7 +71,7 @@ func TestRequestResponseSchemas(t *testing.T) {
 			`"stats":{"type":"object","additionalProperties":false,"required":["visits"],"properties":{"visits":{"type":"integer","format":"int64","minimum":-9223372036854775808,"maximum":9223372036854775807}}}}}`,
 	}
 	for name, w := range want {
-		b, err := json.Marshal(api.registry.schemas[name])
+		b, err := json.Marshal(api.root.core.registry.schemas[name])
 		if err != nil || string(b) != w {
 			t.Errorf("%s:\n got %s\nwant %s", name, b, w)
 		}
@@ -129,62 +129,70 @@ func TestOneDirectionPerType(t *testing.T) {
 				msg = fmt.Sprint(r)
 			}
 		}()
-		register(New(http.NewServeMux(), DefaultConfig("Directions", "1")))
+		register(New(Config{}))
 		return ""
 	}
-	post := func(api *API, path string, hidden bool, in func(api *API, op Operation)) {
-		in(api, Operation{Method: http.MethodPost, Path: path, OperationID: "post" + strings.ReplaceAll(path, "/", "-"), Hidden: hidden})
+	request := func(api *API, path string) {
+		api.Route(http.MethodPost, path, func(ctx context.Context, in signup) (struct{}, error) { return struct{}{}, nil })
 	}
-	request := func(api *API, op Operation) {
-		Register(api, op, func(ctx context.Context, in *struct{ Body signup }) (*struct{}, error) { return nil, nil })
-	}
-	response := func(api *API, op Operation) {
-		Register(api, op, func(ctx context.Context, in *struct{}) (*struct{ Body []user }, error) { return nil, nil })
+	response := func(api *API, path string) {
+		api.Route(http.MethodPost, path, func(ctx context.Context, in struct{}) (struct {
+			Users []user `json:"users"`
+		}, error) {
+			return struct {
+				Users []user `json:"users"`
+			}{}, nil
+		})
 	}
 	for name, c := range map[string]struct {
 		register func(api *API)
 		want     string
 	}{
 		"same body": {func(api *API) {
-			Register(api, Operation{Method: http.MethodPut, Path: "/users", OperationID: "put-users"}, func(ctx context.Context, in *struct{ Body user }) (*struct{ Body user }, error) {
-				return nil, nil
+			api.Route(http.MethodPut, "/users", func(ctx context.Context, in user) (user, error) {
+				return user{}, nil
 			})
 		}, "rally.user is used in the request body of PUT /users and in the response body of PUT /users: requests and responses need their own types"},
 		"nested type": {func(api *API) {
-			post(api, "/signup", false, request)
-			post(api, "/list", false, response)
-		}, "rally.address is used in the request body of POST /signup and in the response body of POST /list"},
-		"hidden operation": {func(api *API) {
-			post(api, "/list", false, response)
-			post(api, "/signup", true, request)
+			request(api, "/signup")
+			response(api, "/list")
 		}, "rally.address is used in the request body of POST /signup and in the response body of POST /list"},
 		"struct field of an embedded struct": {func(api *API) {
-			Register(api, Operation{Method: http.MethodPost, Path: "/a", OperationID: "post-a"}, func(ctx context.Context, in *struct {
-				Body struct{ shared }
-			}) (*struct {
-				Body struct {
+			api.Route(http.MethodPost, "/a", func(ctx context.Context, in struct{ shared }) (struct {
+				ID int `json:"id"`
+				shared
+			}, error) {
+				return struct {
 					ID int `json:"id"`
 					shared
-				}
-			}, error) {
-				return nil, nil
+				}{}, nil
 			})
 		}, "rally.address is used in the request body of POST /a and in the response body of POST /a"},
 		"self reference": {func(api *API) {
-			Register(api, Operation{Method: http.MethodPost, Path: "/a", OperationID: "post-a"}, func(ctx context.Context, in *struct{ Body node }) (*struct{}, error) {
-				return nil, nil
+			api.Route(http.MethodPost, "/a", func(ctx context.Context, in node) (struct{}, error) {
+				return struct{}{}, nil
 			})
-			Register(api, Operation{Method: http.MethodGet, Path: "/b", OperationID: "get-b"}, func(ctx context.Context, in *struct{}) (*struct{ Body []node }, error) {
-				return nil, nil
+			api.Route(http.MethodGet, "/b", func(ctx context.Context, in struct{}) (struct {
+				Nodes []node `json:"nodes"`
+			}, error) {
+				return struct {
+					Nodes []node `json:"nodes"`
+				}{}, nil
 			})
 		}, "rally.node is used in the request body of POST /a and in the response body of GET /b"},
 		"groups": {func(api *API) {
-			post(api.Group("/v1"), "/signup", false, request)
-			post(api.Group("/v2"), "/list", false, response)
-		}, "rally.address is used in the request body of POST /v1/signup and in the response body of POST /v2/list"},
+			request(api, "/signup")
+			api.Group().Route(http.MethodPost, "/list", func(ctx context.Context, in struct{}) (struct {
+				Users []user `json:"users"`
+			}, error) {
+				return struct {
+					Users []user `json:"users"`
+				}{}, nil
+			})
+		}, "rally.address is used in the request body of POST /signup and in the response body of POST /list"},
 		"default in a response": {func(api *API) {
-			Register(api, Operation{Method: http.MethodGet, Path: "/x", OperationID: "get-x"}, func(ctx context.Context, in *struct{}) (*struct{ Body withDefault }, error) {
-				return nil, nil
+			api.Route(http.MethodGet, "/x", func(ctx context.Context, in struct{}) (withDefault, error) {
+				return withDefault{}, nil
 			})
 		}, "the default of rally.withDefault.Lang has no effect: rally.withDefault is only used in responses"},
 	} {
@@ -194,13 +202,15 @@ func TestOneDirectionPerType(t *testing.T) {
 	}
 	got := panicOf(func(api *API) {
 		_ = panicOf(func(*API) {
-			Register(api, Operation{Method: http.MethodPost, Path: "/bad", OperationID: "post-bad"}, func(ctx context.Context, in *struct{ Body signup }) (*struct {
-				Body []user `maxItems:"1"`
+			api.Route(http.MethodPost, "/bad", func(ctx context.Context, in signup) (struct {
+				Users []user `json:"users" maxItems:"1"`
 			}, error) {
-				return nil, nil
+				return struct {
+					Users []user `json:"users" maxItems:"1"`
+				}{}, nil
 			})
 		})
-		post(api, "/list", false, response)
+		response(api, "/list")
 	})
 	if got != "" {
 		t.Errorf("a failed registration must not claim its types: %s", got)

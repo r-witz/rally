@@ -40,11 +40,7 @@ func (e *ErrorDetail) Error() string {
 	return e.Detail + " (" + where + ")"
 }
 
-// ErrorModel is the body of every error response, an RFC 9457 problem
-// details object. Handlers return one, made with NewError or the ErrorXXX
-// helpers, to send an error response; any other error is logged and sent as
-// a 500.
-type ErrorModel struct {
+type problem struct {
 	Type     string        `json:"type,omitempty"`     // URI of documentation for the error
 	Title    string        `json:"title,omitempty"`    // short summary of the problem type, the same for every occurrence
 	Status   int           `json:"status,omitempty"`   // HTTP status code
@@ -52,81 +48,68 @@ type ErrorModel struct {
 	Instance string        `json:"instance,omitempty"` // URI of this occurrence
 	Errors   []ErrorDetail `json:"errors,omitempty"`   // individual problems, e.g. validation errors
 
-	// Headers are sent with the response, e.g. WWW-Authenticate with a 401.
-	Headers http.Header `json:"-"`
+	header http.Header
 }
 
-// Error returns the detail.
-func (e *ErrorModel) Error() string { return e.Detail }
+func (p *problem) Error() string { return p.Detail }
 
-// NewError returns an error response for handlers and middlewares (see
-// API.WriteError) to return. Each of errs becomes an item of Errors; an
+// Error returns an error that handlers and middlewares (see WriteError) send
+// as an RFC 9457 problem with the status and the message. Declare it once,
+// var ErrNoteNotFound = rally.Error(404, "note not found"), list it in the
+// Errors of the routes that return it, and return it, wrapped with %w to add
+// details: fmt.Errorf("note %d: %w", id, ErrNoteNotFound) sends the whole
+// message. Each of details becomes an item of the problem's errors; an
 // *ErrorDetail is used as is.
-func NewError(status int, msg string, errs ...error) *ErrorModel {
-	m := &ErrorModel{Status: status, Title: http.StatusText(status), Detail: msg}
-	for _, err := range errs {
+func Error(status int, msg string, details ...error) error {
+	if status < 400 || status > 599 {
+		panic("rally: Error needs a status between 400 and 599")
+	}
+	return newProblem(status, msg, details...)
+}
+
+func newProblem(status int, msg string, details ...error) *problem {
+	p := &problem{Status: status, Title: http.StatusText(status), Detail: msg}
+	for _, err := range details {
 		var d *ErrorDetail
 		switch {
 		case err == nil:
 			continue
 		case errors.As(err, &d):
-			m.Errors = append(m.Errors, *d)
+			p.Errors = append(p.Errors, *d)
 		default:
-			m.Errors = append(m.Errors, ErrorDetail{Detail: err.Error()})
+			p.Errors = append(p.Errors, ErrorDetail{Detail: err.Error()})
 		}
 	}
-	return m
+	return p
 }
 
-// Error400BadRequest returns NewError(http.StatusBadRequest, msg, errs...).
-func Error400BadRequest(msg string, errs ...error) *ErrorModel {
-	return NewError(http.StatusBadRequest, msg, errs...)
+func asProblem(err error) *problem {
+	var p *problem
+	if !errors.As(err, &p) {
+		return nil
+	}
+	if error(p) != err {
+		wrapped := *p
+		wrapped.Detail = err.Error()
+		p = &wrapped
+	}
+	return p
 }
 
-// Error401Unauthorized returns NewError(http.StatusUnauthorized, msg, errs...).
-func Error401Unauthorized(msg string, errs ...error) *ErrorModel {
-	return NewError(http.StatusUnauthorized, msg, errs...)
+// WriteError writes err as an error response, as when a handler returns it:
+// an error made by Error is sent with its status, any other error is logged
+// and sent as a 500. Middlewares use it so that clients get every error in
+// the same format.
+func WriteError(w http.ResponseWriter, r *http.Request, err error) {
+	p := asProblem(err)
+	if p == nil {
+		slog.Default().ErrorContext(r.Context(), "unhandled error", "method", r.Method, "path", r.URL.Path, "error", err)
+		p = errUnexpected
+	}
+	writeProblem(w, p)
 }
 
-// Error403Forbidden returns NewError(http.StatusForbidden, msg, errs...).
-func Error403Forbidden(msg string, errs ...error) *ErrorModel {
-	return NewError(http.StatusForbidden, msg, errs...)
-}
-
-// Error404NotFound returns NewError(http.StatusNotFound, msg, errs...).
-func Error404NotFound(msg string, errs ...error) *ErrorModel {
-	return NewError(http.StatusNotFound, msg, errs...)
-}
-
-// Error409Conflict returns NewError(http.StatusConflict, msg, errs...).
-func Error409Conflict(msg string, errs ...error) *ErrorModel {
-	return NewError(http.StatusConflict, msg, errs...)
-}
-
-// Error412PreconditionFailed returns NewError(http.StatusPreconditionFailed, msg, errs...).
-func Error412PreconditionFailed(msg string, errs ...error) *ErrorModel {
-	return NewError(http.StatusPreconditionFailed, msg, errs...)
-}
-
-// Error422UnprocessableEntity returns NewError(http.StatusUnprocessableEntity, msg, errs...).
-func Error422UnprocessableEntity(msg string, errs ...error) *ErrorModel {
-	return NewError(http.StatusUnprocessableEntity, msg, errs...)
-}
-
-// Error429TooManyRequests returns NewError(http.StatusTooManyRequests, msg, errs...).
-func Error429TooManyRequests(msg string, errs ...error) *ErrorModel {
-	return NewError(http.StatusTooManyRequests, msg, errs...)
-}
-
-// Error500InternalServerError returns NewError(http.StatusInternalServerError, msg, errs...).
-func Error500InternalServerError(msg string, errs ...error) *ErrorModel {
-	return NewError(http.StatusInternalServerError, msg, errs...)
-}
-
-// Error503ServiceUnavailable returns NewError(http.StatusServiceUnavailable, msg, errs...).
-func Error503ServiceUnavailable(msg string, errs ...error) *ErrorModel {
-	return NewError(http.StatusServiceUnavailable, msg, errs...)
-}
+var errUnexpected = newProblem(http.StatusInternalServerError, "unexpected error occurred")
 
 func recoverPanic(w http.ResponseWriter, r *http.Request) {
 	v := recover()
@@ -137,45 +120,24 @@ func recoverPanic(w http.ResponseWriter, r *http.Request) {
 		panic(v)
 	}
 	slog.Default().ErrorContext(r.Context(), "panic", "method", r.Method, "path", r.URL.Path, "panic", v, "stack", string(debug.Stack()))
-	writeErrorBody(w, NewError(http.StatusInternalServerError, "unexpected error occurred"))
-}
-
-func writeError(w http.ResponseWriter, r *http.Request, err error) {
-	var m *ErrorModel
-	if !errors.As(err, &m) {
-		slog.Default().ErrorContext(r.Context(), "unhandled error", "method", r.Method, "path", r.URL.Path, "error", err)
-		m = NewError(http.StatusInternalServerError, "unexpected error occurred")
-	}
-	writeErrorBody(w, m)
+	writeProblem(w, errUnexpected)
 }
 
 var (
-	errorModelType     = reflect.TypeFor[ErrorModel]()
-	errorModelEnc      = compileEncoder(errorModelType)
+	problemType        = reflect.TypeFor[problem]()
+	problemEnc         = compileEncoder(problemType)
 	problemContentType = []string{"application/problem+json"}
 )
 
-func writeErrorBody(w http.ResponseWriter, m *ErrorModel) {
-	if m.Status < 200 || m.Status > 599 {
-		valid := *m
-		valid.Status, valid.Title = http.StatusInternalServerError, http.StatusText(http.StatusInternalServerError)
-		m = &valid
-	}
+func writeProblem(w http.ResponseWriter, p *problem) {
 	h := w.Header()
-	for k, vs := range m.Headers {
-		for _, v := range vs {
-			h.Add(k, v)
-		}
-	}
-	status := m.Status
-	if bodiless(status) {
-		w.WriteHeader(status)
-		return
+	for k, vs := range p.header {
+		h[k] = vs
 	}
 	s := getState()
 	defer putState(s)
-	_ = s.enc.encode(errorModelEnc, reflect.ValueOf(m).Elem())
+	_ = s.enc.encode(problemEnc, reflect.ValueOf(p).Elem())
 	h["Content-Type"] = problemContentType
-	w.WriteHeader(status)
+	w.WriteHeader(p.Status)
 	_, _ = w.Write(s.enc.buf)
 }
