@@ -113,15 +113,13 @@ func TestRules(t *testing.T) {
 }
 
 func TestFloatRules(t *testing.T) {
-	mux, api := newAPI()
-	Register(api, Operation{Method: http.MethodPost, Path: "/x", OperationID: "post-x"}, func(ctx context.Context, in *struct {
-		Rate float32 `query:"rate" maximum:"0.1"`
-		Any  float64 `query:"any" minimum:"0"`
-		Body struct {
-			Ratio float32 `json:"ratio" minimum:"0.7" enum:"0.7,0.9"`
-		}
-	}) (*struct{}, error) {
-		return nil, nil
+	api := newAPI()
+	api.Route(http.MethodPost, "/x", func(ctx context.Context, in struct {
+		Rate  float32 `query:"rate" maximum:"0.1"`
+		Any   float64 `query:"any" minimum:"0"`
+		Ratio float32 `json:"ratio" minimum:"0.7" enum:"0.7,0.9"`
+	}) (struct{}, error) {
+		return struct{}{}, nil
 	})
 	for _, c := range []struct {
 		query, body string
@@ -135,7 +133,7 @@ func TestFloatRules(t *testing.T) {
 		{"any=-Inf", `{"ratio":0.7}`, 400},
 		{"any=0x1p4", `{"ratio":0.7}`, 400},
 	} {
-		if w := do(mux, http.MethodPost, "/x?"+c.query, c.body); w.Code != c.want {
+		if w := do(api, http.MethodPost, "/x?"+c.query, c.body); w.Code != c.want {
 			t.Errorf("%s %s: status %d, want %d: %s", c.query, c.body, w.Code, c.want, w.Body.String())
 		}
 	}

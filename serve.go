@@ -15,35 +15,36 @@ import (
 
 type operationHandler[I, O any] struct {
 	*plan
-	handler func(context.Context, *I) (*O, error)
+	handler func(context.Context, I) (O, error)
 }
 
 func (h *operationHandler[I, O]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer recoverPanic(w, r)
 	if h.hasOut && !acceptsJSON(r.Header["Accept"]) {
-		writeErrorBody(w, NewError(http.StatusNotAcceptable, "the response is application/json, which the Accept header excludes"))
+		writeProblem(w, errNotAcceptable)
 		return
 	}
 	s := getState()
 	defer putState(s)
-	in := new(I)
-	if (len(h.params) > 0 || h.hasBody || r.URL.RawQuery != "") && !h.readInput(w, r, reflect.ValueOf(in).Elem(), &s.dec) {
+	var in I
+	if (len(h.params) > 0 || h.hasBody || r.URL.RawQuery != "") && !h.readInput(w, r, reflect.ValueOf(&in).Elem(), &s.dec) {
 		return
 	}
 	out, err := h.handler(r.Context(), in)
 	if err != nil {
-		writeError(w, r, err)
+		h.writeHandlerError(w, r, err)
 		return
 	}
-	if out == nil {
-		if h.hasOut {
-			writeError(w, r, errors.New("the handler returned a nil output without an error"))
-			return
-		}
-		w.WriteHeader(h.defaultStatus)
-		return
+	h.writeOutput(w, r, reflect.ValueOf(&out).Elem(), &s.enc)
+}
+
+var errNotAcceptable = newProblem(http.StatusNotAcceptable, "the response is application/json, which the Accept header excludes")
+
+func (p *plan) writeHandlerError(w http.ResponseWriter, r *http.Request, err error) {
+	if pr := asProblem(err); pr != nil && !slices.Contains(p.errStatuses, pr.Status) {
+		err = fmt.Errorf("undeclared error, list it in the route's Errors: %v", err)
 	}
-	h.writeOutput(w, r, reflect.ValueOf(out).Elem(), &s.enc)
+	WriteError(w, r, err)
 }
 
 const maxQueryParams = 10000
@@ -79,7 +80,7 @@ func putState(s *state) {
 
 func (p *plan) readInput(w http.ResponseWriter, r *http.Request, in reflect.Value, d *decodeState) bool {
 	if q := r.URL.RawQuery; q != "" && strings.Count(q, "&") >= maxQueryParams {
-		writeErrorBody(w, Error400BadRequest("too many query parameters"))
+		writeProblem(w, newProblem(http.StatusBadRequest, "too many query parameters"))
 		return false
 	}
 	if len(p.params) > 0 || r.URL.RawQuery != "" {
@@ -98,9 +99,9 @@ func (p *plan) readInput(w http.ResponseWriter, r *http.Request, in reflect.Valu
 			status = http.StatusBadRequest
 		}
 	}
-	m := NewError(status, msg)
+	m := newProblem(status, msg)
 	m.Errors = d.errs
-	writeErrorBody(w, m)
+	writeProblem(w, m)
 	return false
 }
 
@@ -122,15 +123,12 @@ func (p *plan) readBody(d *decodeState, r *http.Request, in reflect.Value) (int,
 		return http.StatusBadRequest, "cannot read request body"
 	}
 	if len(buf) == 0 {
-		if p.bodyRequired {
-			return http.StatusBadRequest, "request body is required"
-		}
-		return 0, ""
+		return http.StatusBadRequest, "request body is required"
 	}
 	if len(ct) == 0 {
 		return http.StatusUnsupportedMediaType, "missing content type: send application/json"
 	}
-	if err := d.decode(p.bodyDec, buf, in.Field(p.bodyIndex), "body"); err != nil {
+	if err := d.decode(p.bodyDec, buf, in, "body"); err != nil {
 		d.errs = append(d.errs, ErrorDetail{Detail: err.Error(), Code: "syntax", In: "body"})
 		return http.StatusBadRequest, "malformed JSON"
 	}
@@ -207,19 +205,9 @@ func isJSONMediaType(ct string) bool {
 
 func (p *plan) writeOutput(w http.ResponseWriter, r *http.Request, out reflect.Value, e *encodeState) {
 	status := p.defaultStatus
-	if p.hasStatus {
-		if s := int(out.Field(p.statusIndex).Int()); s != 0 && s != status {
-			if !slices.Contains(p.statuses, s) {
-				writeError(w, r, fmt.Errorf("status %d is not in Operation.Statuses", s))
-				return
-			}
-			status = s
-		}
-	}
-	hasBody := p.hasOut && !bodiless(status)
-	if hasBody {
-		if err := e.encode(p.outEnc, out.Field(p.outIndex)); err != nil {
-			writeError(w, r, fmt.Errorf("encoding response body: %w", err))
+	if p.hasOut {
+		if err := e.encode(p.outEnc, out); err != nil {
+			WriteError(w, r, fmt.Errorf("encoding response body: %w", err))
 			return
 		}
 	}
@@ -233,7 +221,7 @@ func (p *plan) writeOutput(w http.ResponseWriter, r *http.Request, out reflect.V
 			h[hw.key] = []string{v}
 		}
 	}
-	if !hasBody {
+	if !p.hasOut {
 		w.WriteHeader(status)
 		return
 	}
@@ -261,7 +249,7 @@ func (p *plan) writeCookies(w http.ResponseWriter, r *http.Request, out reflect.
 			err = fmt.Errorf("invalid cookie %q in Set-Cookie: a space or a comma in the value is not a cookie-octet (RFC 6265 §4.1.1)", c.Name)
 		}
 		if err != nil {
-			writeError(w, r, err)
+			WriteError(w, r, err)
 			return false
 		}
 		lines[i] = c.String()

@@ -41,15 +41,13 @@ func TestResponsesMatchDocument(t *testing.T) {
 			Tags: []string{"", "é"}, Labels: map[string]string{"": "x"}, Inner: &respInner{"n"}, Items: []respInner{{}}, ByName: map[string]respInner{"k": {}}, Note: "n", Optional: &one},
 		{At: time.Date(1900, 1, 1, 0, 0, 0, 0, time.FixedZone("LMT", 561)), Count: 1<<63 - 1, Ratio: -1e-45},
 	}
-	mux := http.NewServeMux()
-	api := rally.New(mux, rally.Config{})
+	api := rally.New(rally.Config{})
 	for i := range bodies {
-		rally.Register(api, rally.Operation{Method: http.MethodGet, Path: fmt.Sprintf("/r/%d", i), OperationID: fmt.Sprintf("r%d", i)},
-			func(context.Context, *struct{}) (*struct{ Body respBody }, error) {
-				return &struct{ Body respBody }{bodies[i]}, nil
-			})
+		api.Route(http.MethodGet, fmt.Sprintf("/r/%d", i), func(context.Context, struct{}) (respBody, error) {
+			return bodies[i], nil
+		})
 	}
-	raw, err := api.OpenAPIJSON()
+	raw, err := api.OpenAPI()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +58,7 @@ func TestResponsesMatchDocument(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := do(mux, http.MethodGet, path, "", nil)
+		r := do(api, http.MethodGet, path, "", nil)
 		if r.status != http.StatusOK || !validates(s, r.body) {
 			t.Errorf("%s: status %d, body does not match the documented schema: %s", path, r.status, r.body)
 		}

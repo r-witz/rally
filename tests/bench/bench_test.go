@@ -164,13 +164,40 @@ func humaServer(schemaLinks bool) http.Handler {
 	return mux
 }
 
+type rallyComplexInput struct {
+	ID     string `path:"id"`
+	Search string `query:"search" minLength:"3"`
+	Sort   string `query:"sort" enum:"asc,desc" default:"asc"`
+	Page   int    `query:"page" minimum:"1" default:"1"`
+	Complex
+}
+
+type rallyComplexOutput struct {
+	ID      string        `json:"id"`
+	Result  ComplexResult `json:"result"`
+	Message string        `json:"message"`
+}
+
+func postComplex(_ context.Context, in rallyComplexInput) (rallyComplexOutput, error) {
+	return rallyComplexOutput{ID: in.ID, Result: complexResult(&in.Complex), Message: "Created"}, nil
+}
+
+func rallyGetUser(ctx context.Context, in GetUserInput) (User, error) {
+	out, err := getUser(ctx, &in)
+	return out.Body, err
+}
+
+func rallyCreateUser(ctx context.Context, in CreateUser) (User, error) {
+	out, err := createUser(ctx, &CreateUserInput{Body: in})
+	return out.Body, err
+}
+
 func rallyServer() http.Handler {
-	mux := http.NewServeMux()
-	api := rally.New(mux, rally.DefaultConfig("Bench", "1.0.0"))
-	rally.Register(api, rally.Operation{Method: http.MethodPost, Path: "/complex/{id}", OperationID: "post-complex", Statuses: []int{http.StatusCreated}}, complexHandler)
-	rally.Register(api, rally.Operation{Method: http.MethodGet, Path: "/users/{id}", OperationID: "get-user"}, getUser)
-	rally.Register(api, rally.Operation{Method: http.MethodPost, Path: "/users", OperationID: "create-user", Statuses: []int{http.StatusCreated}}, createUser)
-	return mux
+	api := rally.New(rally.Config{Title: "Bench", Version: "1.0.0"})
+	api.Route(http.MethodPost, "/complex/{id}", postComplex)
+	api.Route(http.MethodGet, "/users/{id}", rallyGetUser)
+	api.Route(http.MethodPost, "/users", rallyCreateUser)
+	return api
 }
 
 func ginServer() http.Handler {

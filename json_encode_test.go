@@ -129,22 +129,22 @@ func TestMoreEdges(t *testing.T) {
 			checkTags("T.F", reflect.StructTag(tag), fieldTags)
 		}()
 	}
-	mux, api := newAPI()
-	Register(api, Operation{Method: http.MethodGet, Path: "/x", OperationID: "get-x"}, func(ctx context.Context, in *struct {
+	api := newAPI()
+	api.Route(http.MethodGet, "/x", func(ctx context.Context, in struct {
 		hidden int
 		N      int `query:"n"`
-	}) (*struct{}, error) {
-		return nil, nil
+	}) (struct{}, error) {
+		return struct{}{}, nil
 	})
-	if w := do(mux, http.MethodGet, "/x?n=1", ""); w.Code != http.StatusNoContent {
+	if w := do(api, http.MethodGet, "/x?n=1", ""); w.Code != http.StatusNoContent {
 		t.Errorf("unexported field: %d", w.Code)
 	}
 	type withDefault struct {
 		S string `json:"s" default:"x"`
 	}
 	registerBody[withDefault](api)
-	api.registry.schemas["withDefault"].Properties["s"].Default = code{"bad"}
-	if _, err := api.OpenAPIJSON(); err == nil {
+	api.root.core.registry.schemas["withDefault"].Properties["s"].Default = code{"bad"}
+	if _, err := api.OpenAPI(); err == nil {
 		t.Error("OpenAPIJSON: no error for a property")
 	}
 }

@@ -17,7 +17,6 @@ type registry struct {
 	uses    map[reflect.Type]typeUse
 	claims  map[reflect.Type]typeUse
 	input   bool
-	hidden  bool
 }
 
 type typeUse struct {
@@ -29,7 +28,7 @@ func newRegistry() *registry {
 	return &registry{schemas: map[string]*schema{}, types: map[string]reflect.Type{}, uses: map[reflect.Type]typeUse{}}
 }
 
-func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embedded bool) {
+func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embedded, root bool) {
 	for k := kindOf(t); k == kindPointer || k == kindSlice || k == kindMap; k = kindOf(t) {
 		if r.input && k == kindSlice && !bounded {
 			panic(fmt.Errorf("rally: %s is a list in a request body without maxItems: bound it (wrap a list of lists or a map of lists in a struct)", where))
@@ -42,6 +41,9 @@ func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embed
 	}
 	if kindOf(t) != kindStruct {
 		return
+	}
+	if fieldsOf(t); located[t] && !root {
+		panic(fmt.Errorf("rally: %s is %s, whose parameter and header tags only work on a handler's input or output", where, t))
 	}
 	if t.Name() != "" {
 		use, ok := r.uses[t]
@@ -69,7 +71,7 @@ func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embed
 		if responseOnly && (withoutEnum(f.rules) != nil || withoutEnum(f.items) != nil) {
 			panic(fmt.Errorf("rally: the validation tags of %s.%s have no effect: %s is only used in responses, where only enum is checked", t, f.goName, t))
 		}
-		r.claimBody(f.typ, route, t.String()+"."+f.goName, sizeBounded(f.rules), embedded || len(f.index) > 1)
+		r.claimBody(f.typ, route, t.String()+"."+f.goName, sizeBounded(f.rules), embedded || len(f.index) > 1, false)
 	}
 }
 
@@ -168,6 +170,11 @@ func applyRules(s *schema, r *rules) {
 	}
 }
 
+func (r *registry) problemSchema() *schema {
+	r.add("Problem", problemType)
+	return &schema{Ref: schemaRefPrefix + "Problem"}
+}
+
 func (r *registry) structRef(t reflect.Type, hint string) *schema {
 	name := schemaName(t)
 	switch {
@@ -190,7 +197,7 @@ func (r *registry) add(name string, t reflect.Type) {
 }
 
 func (r *registry) claim(name string, t reflect.Type) {
-	if !r.hidden && !validSchemaName(name) {
+	if !validSchemaName(name) {
 		panic(fmt.Errorf("rally: schema name %q of %s is not valid in OpenAPI, which allows ASCII letters, digits, \".\", \"_\" and \"-\": "+
 			"rename the type, or the operation of an anonymous body", name, t))
 	}

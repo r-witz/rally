@@ -23,4 +23,4 @@ published with credit to the reporter, unless they prefer otherwise.
 ## Out of scope
 
 Bugs in handler code, and server settings rally does not own (timeouts, TLS,
-the MaxBodyBytes values you choose).
+the MaxBody value you choose).

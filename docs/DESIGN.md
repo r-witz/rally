@@ -14,9 +14,9 @@ How rally works, for contributors. The [README](../README.md) and the [guide](GU
 
 | File | Role |
 |---|---|
-| `api.go` | `New`, `Config`, groups, the 404/405 fallback, the document and `/docs` handlers. |
-| `register.go` | `Register`, `Operation`, and `compile`, which turns an operation into its `plan` and its part of the document. |
-| `serve.go` | The request path: `ServeHTTP`, pooled state, `readInput`, `readBody`, `Accept` negotiation, `writeOutput`. |
+| `api.go` | `New`, `Config`, the API's methods, the 404/405 fallback, the document and `/docs` handlers. |
+| `register.go` | `Group`, `Route` and `register`, which turns a route into its `plan` and its part of the document. |
+| `serve.go` | The request path: `operationHandler`, pooled state, `readInput`, `readBody`, `Accept` negotiation, `writeOutput`. |
 | `model.go` | Type kinds, JSON fields of a struct, tag checking (allowed, unsupported, misspelled). |
 | `params.go` | Path, query, header and cookie parameters: query and cookie parsing, binders, setters. |
 | `validate.go` | Rules parsed from tags, satisfiability checks, the scalar setters shared by parameters and JSON. |
@@ -24,19 +24,21 @@ How rally works, for contributors. The [README](../README.md) and the [guide](GU
 | `json_decode.go` | The scanner and per-type decoders, which validate while decoding. |
 | `json_encode.go` | Per-type encoders, and the `enum` check of response fields. Output is byte-for-byte `encoding/json` with HTML escaping off, except that nil slices and maps are written `[]` and `{}`. |
 | `schema.go`, `openapi.go` | Schema registry (component names, one direction per type) and document types. |
-| `errors.go` | `ErrorModel`, `ErrorDetail`, error writing, panic recovery. |
+| `errors.go` | `Error`, `ErrorDetail`, `WriteError`, panic recovery. |
+| `bearer.go` | `Bearer`, the middleware that authenticates and passes the user to `auth:"bearer"` fields. |
 | `internal/pattern` | The ECMAScript pattern engine behind the `pattern` tag. |
 
 ## Registration
 
-`Register` takes the registration mutex and runs `compile`, which:
+`Group.Route` takes the registration mutex and runs `register`, which:
 
-1. checks the `Operation`: method, path, statuses, security, documentable path;
-2. walks the input struct (`compileInput`): parameters become `paramBinder`s, and `Body` gets a decoder, a request schema and a claim of its types as request types;
-3. walks the output struct (`compileOutput`): `Status`, response headers, and `Body` with an encoder and a response schema;
-4. documents every status the operation can send.
+1. checks the method and the path, and derives the operation ID from the handler's name (`runtime.FuncForPC`);
+2. builds the middleware chain, the API's first, and notes whether `Bearer` is in it (it returns a handler that implements `authenticator`);
+3. walks the input struct (`compileInput`): fields with a parameter tag become `paramBinder`s, and the other fields (`fieldsOf` skips the located ones) get a decoder of the whole input, a request schema and a claim of their types as request types;
+4. walks the output struct (`compileOutput`): `header` fields become response headers, and the other fields get an encoder and a response schema;
+5. documents every status the route can send, and registers the handler on the API's internal mux.
 
-Tags are checked against the table for their place (`fieldTags`, `bodyTags`, `paramTags`...), so a tag where it has no effect panics. `default` and `example` are rendered to JSON by one function (`jsonValue`) and checked against the rules of their field or parameter. Decoders, encoders and field lists are cached per type. A failed build is removed from the cache, so a recovered panic leaves no half-built entry.
+The route keeps its handler behind an `entry`, so that `Route.Use` can rebuild the chain after `register`. Tags are checked against the table for their place (`fieldTags`, `responseHeaderTags`, `paramTags`...), so a tag where it has no effect panics. `default` and `example` are rendered to JSON by one function (`jsonValue`) and checked against the rules of their field or parameter. Decoders, encoders and field lists are cached per type. A failed build is removed from the cache, so a recovered panic leaves no half-built entry.
 
 **One direction per type.** `registry.claimBody` walks every struct type reachable from a body and records whether it is a request or a response type. A type claimed both ways panics. The same walk enforces `maxItems` on request lists, and rejects defaults and rules other than `enum` declared in response-only types, except in structs reached through an embedded field, which may be shared with requests: there they are left out of the response schema. `enum` is kept in response schemas and checked by the encoder (`enumEncoder`).
 
@@ -44,9 +46,9 @@ Tags are checked against the table for their place (`fieldTags`, `bodyTags`, `pa
 
 `ServeHTTP` takes a pooled `state` (decode and encode buffers), then:
 
-1. `readInput` parses the query once (`parseQuery`, which reports unknown, repeated and malformed keys), binds the parameters, then reads the body up to `MaxBodyBytes` and decodes it;
+1. `readInput` parses the query once (`parseQuery`, which reports unknown, repeated and malformed keys), binds the parameters, then reads the body up to `MaxBody` and decodes it into the input;
 2. errors are collected with their location, up to 100 and 16 KiB of pointers, and answered with a 400 (parameters, syntax) or a 422 (body schema);
-3. the handler runs; `writeOutput` checks the status against the declared ones, encodes the body into the pooled buffer and writes it in one call.
+3. the handler runs; an error goes through `writeHandlerError`, which answers a 500 when its status is not declared; `writeOutput` writes the headers, encodes the body into the pooled buffer and writes it in one call.
 
 Syntax errors and the error cap unwind with `panic`/`recover` inside the decoder, which keeps the hot path free of error checks. Handler panics are recovered into a logged 500.
 

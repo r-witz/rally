@@ -3,7 +3,6 @@ package rally
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -11,65 +10,48 @@ import (
 	"time"
 )
 
-func noop(context.Context, *struct{}) (*struct{}, error) { return nil, nil }
+var noop = func(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }
+
+func docOf(api *API) *document { return api.root.core.doc }
 
 func TestDocumentServed(t *testing.T) {
-	mux := newComplexAPI()
+	api := newComplexAPI()
 	var doc map[string]any
-	w := do(mux, http.MethodGet, "/openapi.json", "")
+	w := do(api, http.MethodGet, "/openapi.json", "")
 	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" || json.Unmarshal(w.Body.Bytes(), &doc) != nil || doc["openapi"] != "3.2.1" {
 		t.Errorf("document: %d %v %s", w.Code, w.Header(), w.Body.String())
 	}
-	w = do(mux, http.MethodGet, "/docs", "")
+	w = do(api, http.MethodGet, "/docs", "")
 	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "text/html; charset=utf-8" || w.Header().Get("Content-Security-Policy") == "" ||
 		!strings.Contains(w.Body.String(), `id="api-reference"`) {
 		t.Errorf("docs: %d %v", w.Code, w.Header())
 	}
 }
 
-func TestZeroConfig(t *testing.T) {
-	private := http.NewServeMux()
-	api := New(private, Config{Info: Info{Title: "Private", Version: "1"}})
-	Register(api, Operation{Method: http.MethodPost, Path: "/ping", OperationID: "post-ping"}, func(ctx context.Context, in *struct{ Body string }) (*struct{}, error) {
-		return nil, nil
+func TestConfig(t *testing.T) {
+	api := New(Config{Title: "Private", Version: "1", Description: "About.", Servers: []string{"https://api.example.com/v1"}, HideDocs: true})
+	api.Route(http.MethodPost, "/ping", func(ctx context.Context, in struct {
+		S string `json:"s"`
+	}) (struct{}, error) {
+		return struct{}{}, nil
 	})
 	for _, path := range []string{"/openapi.json", "/docs"} {
-		if w := do(private, http.MethodGet, path, ""); w.Code != http.StatusNotFound || !json.Valid(w.Body.Bytes()) {
-			t.Errorf("%s served without OpenAPIPath: %d %q", path, w.Code, w.Body.String())
+		if w := do(api, http.MethodGet, path, ""); w.Code != http.StatusNotFound || !json.Valid(w.Body.Bytes()) {
+			t.Errorf("%s served with HideDocs: %d %q", path, w.Code, w.Body.String())
 		}
 	}
-	for body, want := range map[string]int{`"ok"`: http.StatusNoContent, `"` + strings.Repeat("a", defaultMaxBodyBytes) + `"`: http.StatusRequestEntityTooLarge} {
-		if w := do(private, http.MethodPost, "/ping", body); w.Code != want {
+	for body, want := range map[string]int{`{"s":"ok"}`: http.StatusNoContent, `{"s":"` + strings.Repeat("a", defaultMaxBody) + `"}`: http.StatusRequestEntityTooLarge} {
+		if w := do(api, http.MethodPost, "/ping", body); w.Code != want {
 			t.Errorf("body of %d bytes with the default limit: status %d, want %d", len(body), w.Code, want)
 		}
 	}
-	if b, err := api.OpenAPIJSON(); err != nil || !strings.Contains(string(b), "/ping") {
-		t.Errorf("document unavailable: %v", err)
+	b, err := api.OpenAPI()
+	if err != nil || !strings.Contains(string(b), `"info":{"title":"Private","description":"About.","version":"1"},"servers":[{"url":"https://api.example.com/v1"}]`) {
+		t.Errorf("document: %v %s", err, b)
 	}
-	Register(api, Operation{Method: http.MethodGet, Path: "/later", OperationID: "get-later"}, noop)
-	if b, _ := api.OpenAPIJSON(); !strings.Contains(string(b), "/later") {
-		t.Error("an operation registered after the document was rendered is missing from it")
-	}
-}
-
-func TestNewPanics(t *testing.T) {
-	shared := http.NewServeMux()
-	New(shared, Config{})
-	for name, c := range map[string]struct {
-		mux    *http.ServeMux
-		config Config
-		want   string
-	}{
-		"second API on a mux": {shared, DefaultConfig("Second", "1"), "give each API its own mux"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			defer func() {
-				if v := recover(); v == nil || !strings.Contains(fmt.Sprint(v), c.want) {
-					t.Errorf("panic %q, want it to contain %q", v, c.want)
-				}
-			}()
-			New(c.mux, c.config)
-		})
+	api.Route(http.MethodGet, "/later", noop)
+	if b, _ := api.OpenAPI(); !strings.Contains(string(b), "/later") {
+		t.Error("a route registered after the document was rendered is missing from it")
 	}
 }
 
@@ -83,47 +65,82 @@ func TestGroupsAndMiddlewares(t *testing.T) {
 			})
 		}
 	}
-	mux, api := newAPI()
-	v1 := api.Group("/v1", mw("group"))
-	Register(v1, Operation{Method: http.MethodGet, Path: "/ping", OperationID: "get-ping", Middlewares: []func(http.Handler) http.Handler{mw("op")}},
-		func(ctx context.Context, in *struct{}) (*struct{ Body string }, error) {
-			trace = append(trace, "handler")
-			return &struct{ Body string }{"pong"}, nil
-		})
-	w := do(mux, http.MethodGet, "/v1/ping", "")
-	if w.Body.String() != `"pong"` || !reflect.DeepEqual(trace, []string{"group", "op", "handler"}) {
+	api := newAPI()
+	api.Use(mw("api")).Errors(Error(429, "slow down"))
+	inner := api.Group().Use(mw("group")).Errors(Error(403, "forbidden")).Group().Use(mw("inner"))
+	inner.Route(http.MethodGet, "/v1/ping", func(ctx context.Context, in struct{}) (struct {
+		Msg string `json:"msg"`
+	}, error) {
+		trace = append(trace, "handler")
+		return struct {
+			Msg string `json:"msg"`
+		}{"pong"}, nil
+	}).Use(mw("route1")).Use(mw("route2"))
+	api.Route(http.MethodGet, "/outside", noop)
+	w := do(api, http.MethodGet, "/v1/ping", "")
+	if w.Body.String() != `{"msg":"pong"}` || !reflect.DeepEqual(trace, []string{"api", "group", "inner", "route1", "route2", "handler"}) {
 		t.Errorf("%s %v", w.Body.String(), trace)
 	}
-	if api.doc.Paths["/v1/ping"]["get"] == nil {
-		t.Errorf("group path not documented")
+	trace = nil
+	if w := do(api, http.MethodGet, "/outside", ""); w.Code != http.StatusNoContent || !reflect.DeepEqual(trace, []string{"api"}) {
+		t.Errorf("outside: %d %v", w.Code, trace)
 	}
+	op := docOf(api).Paths["/v1/ping"]["get"]
+	if op.Responses["403"] == nil || op.Responses["429"] == nil || !reflect.DeepEqual(op.Tags, []string{"ping"}) {
+		t.Errorf("group errors or tags not documented: %+v", op)
+	}
+	if outside := docOf(api).Paths["/outside"]["get"]; outside.Responses["403"] != nil || outside.Responses["429"] == nil {
+		t.Errorf("errors of a sibling group documented: %+v", outside.Responses)
+	}
+}
 
-	org := api.Group("/orgs/{org}")
-	Register(org, Operation{Method: http.MethodGet, Path: "/name", OperationID: "get-org-name"},
-		func(ctx context.Context, in *struct {
-			Org string `path:"org" minLength:"2"`
-		}) (*struct{ Body string }, error) {
-			return &struct{ Body string }{in.Org}, nil
-		})
-	Register(org, Operation{Method: http.MethodDelete, Path: "/members", OperationID: "delete-org-members"}, noop)
-	if w := do(mux, http.MethodGet, "/orgs/acme/name", ""); w.Body.String() != `"acme"` {
-		t.Errorf("status %d: %s", w.Code, w.Body.String())
-	}
-	for path, method := range map[string]string{"/orgs/{org}/name": "get", "/orgs/{org}/members": "delete"} {
-		if p := api.doc.Paths[path][method].Parameters; len(p) != 1 || p[0].Name != "org" {
-			t.Errorf("%s: parameters %+v", path, p)
+func listNotes(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }
+
+type store struct{}
+
+func (*store) CreateNote(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }
+
+func TestOperationIDs(t *testing.T) {
+	api := newAPI()
+	api.Route(http.MethodGet, "/notes", listNotes)
+	api.Route(http.MethodPost, "/notes", (&store{}).CreateNote).Doc("Creates a note.").Deprecated()
+	api.Route(http.MethodGet, "/v2/notes/{id}/{path...}", noop)
+	api.Route(http.MethodGet, "/{$}", noop)
+	api.Route("query", "/HTTPStatus", noop)
+	api.Route(http.MethodGet, "/user-profiles", noop)
+	api.Route(http.MethodGet, "/v2", noop)
+	for path, ops := range map[string]map[string][3]string{
+		"/notes":                {"get": {"listNotes", "List notes", "notes"}, "post": {"CreateNote", "Create note", "notes"}},
+		"/v2/notes/{id}/{path}": {"get": {"getV2NotesByIdByPath", "Get V2 notes by id by path", "notes"}},
+		"/":                     {"get": {"get", "Get", ""}},
+		"/HTTPStatus":           {"query": {"queryHTTPStatus", "Query HTTP status", "HTTPStatus"}},
+		"/user-profiles":        {"get": {"getUserProfiles", "Get user profiles", "user-profiles"}},
+		"/v2":                   {"get": {"getV2", "Get V2", ""}},
+	} {
+		for method, want := range ops {
+			op := docOf(api).Paths[path][method]
+			if op.OperationID != want[0] || op.Summary != want[1] || strings.Join(op.Tags, ",") != want[2] {
+				t.Errorf("%s %s: %q %q %v, want %v", method, path, op.OperationID, op.Summary, op.Tags, want)
+			}
 		}
+	}
+	if op := docOf(api).Paths["/notes"]["post"]; op.Description != "Creates a note." || !op.Deprecated || op.Responses["204"] == nil {
+		t.Errorf("POST /notes: %+v", op)
 	}
 }
 
 func TestUnknownRoutes(t *testing.T) {
-	mux, api := newAPI()
-	Register(api, Operation{Method: http.MethodGet, Path: "/items/{id}", OperationID: "get-items-id"}, func(ctx context.Context, in *struct {
+	api := newAPI()
+	api.Route(http.MethodGet, "/items/{id}", func(ctx context.Context, in struct {
 		ID int `path:"id"`
-	}) (*struct{ Body int }, error) {
-		return &struct{ Body int }{in.ID}, nil
+	}) (struct {
+		ID int `json:"id"`
+	}, error) {
+		return struct {
+			ID int `json:"id"`
+		}{in.ID}, nil
 	})
-	Register(api, Operation{Method: http.MethodPost, Path: "/items", OperationID: "post-items"}, noop)
+	api.Route(http.MethodPost, "/items", noop)
 
 	for _, c := range []struct{ method, target, allow, body string }{
 		{"GET", "/nope", "", `{"title":"Not Found","status":404,"detail":"no operation matches this path"}`},
@@ -131,7 +148,7 @@ func TestUnknownRoutes(t *testing.T) {
 		{"DELETE", "/items/3", "GET, HEAD, OPTIONS", `{"title":"Method Not Allowed","status":405,"detail":"method not allowed, see the Allow header"}`},
 		{"POST", "/openapi.json", "GET, HEAD, OPTIONS", ""},
 	} {
-		w := do(mux, c.method, c.target, "")
+		w := do(api, c.method, c.target, "")
 		want := http.StatusNotFound
 		if c.allow != "" {
 			want = http.StatusMethodNotAllowed
@@ -141,47 +158,38 @@ func TestUnknownRoutes(t *testing.T) {
 			t.Errorf("%s %s: %d %v %s", c.method, c.target, w.Code, w.Header(), w.Body.String())
 		}
 	}
-	if w := do(mux, "OPTIONS", "/items/3", ""); w.Code != http.StatusNoContent || w.Header().Get("Allow") != "GET, HEAD, OPTIONS" || w.Body.Len() != 0 {
+	if w := do(api, "OPTIONS", "/items/3", ""); w.Code != http.StatusNoContent || w.Header().Get("Allow") != "GET, HEAD, OPTIONS" || w.Body.Len() != 0 {
 		t.Errorf("OPTIONS /items/3: %d %v %s", w.Code, w.Header(), w.Body.String())
 	}
-	if w := do(mux, "OPTIONS", "/nope", ""); w.Code != http.StatusNotFound {
+	if w := do(api, "OPTIONS", "/nope", ""); w.Code != http.StatusNotFound {
 		t.Errorf("OPTIONS /nope: %d", w.Code)
 	}
 	for accept, want := range map[string]int{
 		"application/json": 200, "*/*": 200, "application/*": 200, "text/html, */*;q=0.8": 200, "application/json;q=0.5, text/html": 200,
 		"text/html": 406, "application/json;q=0": 406, "*/*, application/json;q=0": 406, "application/*;q=0.000": 406, "application/xml, application/*;q=0, */*": 406,
 	} {
-		w := do(mux, "GET", "/items/3", "", "Accept", accept)
+		w := do(api, "GET", "/items/3", "", "Accept", accept)
 		if w.Code != want || want == 406 && w.Header().Get("Content-Type") != "application/problem+json" {
 			t.Errorf("Accept %q: %d %s, want %d", accept, w.Code, w.Body.String(), want)
 		}
 	}
-	if w := do(mux, "GET", "/items/3", ""); w.Code != 200 || w.Body.String() != "3" {
+	if w := do(api, "GET", "/items/3", ""); w.Code != 200 || w.Body.String() != `{"id":3}` {
 		t.Errorf("GET /items/3: %d %s", w.Code, w.Body.String())
 	}
-
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Error(`registering "/" again: no panic`)
-			}
-		}()
-		mux.HandleFunc("/", func(http.ResponseWriter, *http.Request) {})
-	}()
 }
 
 func TestDocumentError(t *testing.T) {
-	mux, api := newAPI()
-	Register(api, Operation{Method: http.MethodGet, Path: "/x", OperationID: "get-x"}, func(ctx context.Context, in *struct {
+	api := newAPI()
+	api.Route(http.MethodGet, "/x", func(ctx context.Context, in struct {
 		C code `query:"c" default:"ok"`
-	}) (*struct{}, error) {
-		return nil, nil
+	}) (struct{}, error) {
+		return struct{}{}, nil
 	})
-	api.doc.Paths["/x"]["get"].Parameters[0].Schema.Default = code{"bad"}
-	if _, err := api.OpenAPIJSON(); err == nil {
-		t.Error("OpenAPIJSON: no error")
+	docOf(api).Paths["/x"]["get"].Parameters[0].Schema.Default = code{"bad"}
+	if _, err := api.OpenAPI(); err == nil {
+		t.Error("OpenAPI: no error")
 	}
-	if w := do(mux, http.MethodGet, "/openapi.json", ""); w.Code != http.StatusInternalServerError {
+	if w := do(api, http.MethodGet, "/openapi.json", ""); w.Code != http.StatusInternalServerError {
 		t.Errorf("document: %d", w.Code)
 	}
 }
@@ -191,7 +199,7 @@ type complexInput struct {
 	Search string `query:"search" minLength:"3"`
 	Sort   string `query:"sort" enum:"asc,desc" default:"asc"`
 	Page   int    `query:"page" minimum:"1" default:"1"`
-	Body   complexBody
+	complexBody
 }
 
 type complexResult struct {
@@ -200,26 +208,17 @@ type complexResult struct {
 }
 
 type complexOutput struct {
-	Body struct {
-		ID      string        `json:"id"`
-		Result  complexResult `json:"result"`
-		Message string        `json:"message"`
-		Sort    string        `json:"sort"`
-		Page    int           `json:"page"`
-	}
+	ID      string        `json:"id"`
+	Result  complexResult `json:"result"`
+	Message string        `json:"message"`
+	Sort    string        `json:"sort"`
+	Page    int           `json:"page"`
 }
 
-func newComplexAPI() *http.ServeMux {
-	mux, api := newAPI()
-	Register(api, Operation{Method: http.MethodPost, Path: "/complex/{id}", OperationID: "post-complex-id", DefaultStatus: http.StatusCreated},
-		func(ctx context.Context, in *complexInput) (*complexOutput, error) {
-			out := &complexOutput{}
-			out.Body.ID = in.ID
-			out.Body.Result = complexResult{in.Body.String, in.Body.Time}
-			out.Body.Message = "Created"
-			out.Body.Sort = in.Sort
-			out.Body.Page = in.Page
-			return out, nil
-		})
-	return mux
+func newComplexAPI() *API {
+	api := newAPI()
+	api.Route(http.MethodPost, "/complex/{id}", func(ctx context.Context, in complexInput) (complexOutput, error) {
+		return complexOutput{ID: in.ID, Result: complexResult{in.String, in.Time}, Message: "Created", Sort: in.Sort, Page: in.Page}, nil
+	})
+	return api
 }

@@ -21,7 +21,7 @@ type schemaTest struct {
 type schemaCase struct {
 	file, desc string
 	skip       string
-	register   func(api *rally.API, path, id string)
+	register   func(api *rally.API, path string)
 	tests      []schemaTest
 }
 
@@ -40,9 +40,8 @@ var deviations = map[string]struct {
 	"format-date-time.json / validation of date-time strings / a valid date-time with a leap second, with minus offset": {"3.5", true},
 }
 
-func register[T any](api *rally.API, path, id string) {
-	rally.Register(api, rally.Operation{Method: http.MethodPost, Path: path, OperationID: id},
-		func(context.Context, *struct{ Body T }) (*struct{}, error) { return &struct{}{}, nil })
+func register[T any](api *rally.API, path string) {
+	api.Route(http.MethodPost, path, func(context.Context, T) (struct{}, error) { return struct{}{}, nil })
 }
 
 // TestJSONSchemaSuite runs the JSON-Schema-Test-Suite cases (dialect
@@ -58,17 +57,16 @@ func TestJSONSchemaSuite(t *testing.T) {
 			skipped[c.skip] += len(c.tests)
 			continue
 		}
-		mux := http.NewServeMux()
-		api := rally.New(mux, rally.Config{})
+		api := rally.New(rally.Config{})
 		path := fmt.Sprintf("/c/%d", i)
-		if msg := registers(func() { c.register(api, path, fmt.Sprintf("c%d", i)) }); msg != "" {
+		if msg := registers(func() { c.register(api, path) }); msg != "" {
 			for range c.tests {
 				run++
 			}
 			t.Errorf("%s / %s: registration panicked: %s", c.file, c.desc, msg)
 			continue
 		}
-		raw, err := api.OpenAPIJSON()
+		raw, err := api.OpenAPI()
 		if err != nil {
 			t.Errorf("%s / %s: no document: %v", c.file, c.desc, err)
 			continue
@@ -89,7 +87,7 @@ func TestJSONSchemaSuite(t *testing.T) {
 			}
 			run++
 			instance := []byte(`{"v":` + tc.data + `}`)
-			r := do(mux, http.MethodPost, path, "application/json", instance)
+			r := do(api, http.MethodPost, path, "application/json", instance)
 			accepted := r.status >= 200 && r.status < 300
 			key := c.file + " / " + c.desc + " / " + tc.desc
 			dev, deviates := deviations[key]
