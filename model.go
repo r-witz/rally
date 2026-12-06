@@ -138,10 +138,13 @@ type field struct {
 	example     []byte
 }
 
-var fieldsCache = map[reflect.Type][]*field{}
+var (
+	fieldsCache = map[reflect.Type][]*field{}
+	located     = map[reflect.Type]bool{}
+)
 
-func fieldsOf(t reflect.Type) []*field {
-	if fs, ok := fieldsCache[t]; ok {
+func fieldsOf(root reflect.Type) []*field {
+	if fs, ok := fieldsCache[root]; ok {
 		return fs
 	}
 	type candidate struct {
@@ -175,6 +178,10 @@ func fieldsOf(t reflect.Type) []*field {
 				checkTags(where, sf.Tag, ignoredTags)
 				continue
 			}
+			if in, _ := paramLocation(sf); in != 0 {
+				located[root] = true
+				continue
+			}
 			if name == "" {
 				name = sf.Name
 			}
@@ -192,12 +199,12 @@ func fieldsOf(t reflect.Type) []*field {
 			}
 		}
 	}
-	walk(t, nil)
+	walk(root, nil)
 	fs := make([]*field, len(order))
 	for i, name := range order {
 		fs[i] = byName[name].f
 	}
-	fieldsCache[t] = fs
+	fieldsCache[root] = fs
 	return fs
 }
 
@@ -279,10 +286,9 @@ var ruleTags = []string{
 var (
 	docTags            = []string{"description", "example"}
 	fieldTags          = slices.Concat([]string{"json", "default"}, docTags, ruleTags)
-	bodyTags           = slices.Concat([]string{"required"}, ruleTags)
 	responseHeaderTags = slices.Concat([]string{"header"}, docTags)
 	ignoredTags        = []string{"json"}
-	knownTags          = slices.Concat([]string{"path", "query", "header", "cookie", "required"}, fieldTags)
+	knownTags          = slices.Concat([]string{"path", "query", "header", "cookie", "auth", "required"}, fieldTags)
 )
 
 var unsupportedTags = map[string]string{
@@ -295,7 +301,7 @@ var unsupportedTags = map[string]string{
 	"writeOnly":            "give requests and responses their own types",
 	"patternDescription":   "the error message shows the pattern",
 	"const":                "use enum with one value", "dependentRequired": "",
-	"hidden": "", "encoding": "", "deprecated": "deprecate the whole operation with Operation.Deprecated",
+	"hidden": "", "encoding": "", "deprecated": "deprecate the whole route with Route.Deprecated",
 	"doc":      "use description",
 	"examples": "use example, which takes one value",
 }
@@ -381,7 +387,7 @@ func oneEditApart(a, b string) bool {
 }
 
 func closeTo(name, known string) bool {
-	return strings.EqualFold(name, known) || len(known) >= 6 && oneEditApart(name, known)
+	return strings.EqualFold(name, known) || (len(known) >= 6 || slices.Contains(inNames[:], known) && len(known) >= 4) && oneEditApart(name, known)
 }
 
 func unsupportedTag(name, where string) {

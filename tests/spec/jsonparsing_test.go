@@ -13,8 +13,9 @@ import (
 
 // JSONTestSuite (https://github.com/nst/JSONTestSuite) classifies documents
 // as y_ (must be accepted), n_ (must be rejected) and i_ (implementation
-// defined). Every document is sent as a request body whose Go type is bool,
-// so that a syntactically valid document fails only on its type: the oracle
+// defined). Every document is sent as a request body whose Go type is an
+// object with one boolean, so that a syntactically valid document fails
+// only on its type or properties: the oracle
 // is whether the server reports a syntax error, not the status.
 //
 // The expected outcome of each i_ document is decided by docs/PROFILE.md
@@ -63,10 +64,12 @@ var jsonImplementationDefined = map[string]bool{
 }
 
 func TestJSONTestSuite(t *testing.T) {
-	mux := http.NewServeMux()
-	api := rally.New(mux, rally.Config{})
-	rally.Register(api, rally.Operation{Method: http.MethodPost, Path: "/doc", OperationID: "doc"},
-		func(context.Context, *struct{ Body bool }) (*struct{}, error) { return &struct{}{}, nil })
+	api := rally.New(rally.Config{})
+	api.Route(http.MethodPost, "/doc", func(context.Context, struct {
+		B bool `json:"b"`
+	}) (struct{}, error) {
+		return struct{}{}, nil
+	})
 
 	files, err := filepath.Glob("testdata/JSONTestSuite/test_parsing/*.json")
 	if err != nil || len(files) == 0 {
@@ -94,7 +97,7 @@ func TestJSONTestSuite(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := do(mux, http.MethodPost, "/doc", "application/json", doc)
+		r := do(api, http.MethodPost, "/doc", "application/json", doc)
 		accepted := r.status != http.StatusRequestEntityTooLarge
 		if r.status == http.StatusBadRequest {
 			p := r.problem(t)

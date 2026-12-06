@@ -67,13 +67,9 @@ func TestRFC3339(t *testing.T) {
 	type out struct {
 		T time.Time `json:"t"`
 	}
-	mux := http.NewServeMux()
-	api := rally.New(mux, rally.Config{})
-	rally.Register(api, rally.Operation{Method: http.MethodPost, Path: "/t", OperationID: "t"},
-		func(_ context.Context, i *struct{ Body in }) (*struct{ Body out }, error) {
-			return &struct{ Body out }{out{i.Body.T}}, nil
-		})
-	raw, err := api.OpenAPIJSON()
+	api := rally.New(rally.Config{})
+	api.Route(http.MethodPost, "/t", func(_ context.Context, i in) (out, error) { return out(i), nil })
+	raw, err := api.OpenAPI()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,8 +79,8 @@ func TestRFC3339(t *testing.T) {
 	}
 	for _, c := range rfc3339Cases {
 		body, _ := json.Marshal(map[string]string{"t": c.in})
-		r := do(mux, http.MethodPost, "/t", "application/json", body)
-		accepted := r.status == http.StatusOK
+		r := do(api, http.MethodPost, "/t", "application/json", body)
+		accepted := r.status == http.StatusCreated
 		optionA := strings.Contains(c.reason, "option A")
 		if documented := validates(schema, body); documented != accepted && !optionA || documented == accepted && optionA {
 			t.Errorf("%q (%s): the document says valid=%v, rally accepted=%v", c.in, c.reason, documented, accepted)

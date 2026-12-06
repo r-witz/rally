@@ -35,7 +35,7 @@ func do(h http.Handler, method, target, body string, headers ...string) *httptes
 }
 
 func problems(w *httptest.ResponseRecorder) []string {
-	var m ErrorModel
+	var m problem
 	_ = json.Unmarshal(w.Body.Bytes(), &m)
 	return describe(m.Errors)
 }
@@ -66,21 +66,17 @@ type paramsEcho struct {
 	Page   int
 }
 
-type paramsOutput struct {
-	Body paramsEcho
-}
-
-func newParamsAPI() *http.ServeMux {
-	mux, api := newAPI()
-	Register(api, Operation{Method: http.MethodGet, Path: "/items/{id}", OperationID: "get-items-id"}, func(ctx context.Context, in *paramsInput) (*paramsOutput, error) {
-		return &paramsOutput{Body: paramsEcho{in.ID, in.Limit, in.Size, in.Cursor, in.Tags, in.Ex, in.Since, in.Auth, in.Flag, in.Page}}, nil
+func newParamsAPI() *API {
+	api := newAPI()
+	api.Route(http.MethodGet, "/items/{id}", func(ctx context.Context, in paramsInput) (paramsEcho, error) {
+		return paramsEcho{in.ID, in.Limit, in.Size, in.Cursor, in.Tags, in.Ex, in.Since, in.Auth, in.Flag, in.Page}, nil
 	})
-	return mux
+	return api
 }
 
 func TestParams(t *testing.T) {
-	mux := newParamsAPI()
-	w := do(mux, http.MethodGet, "/items/123e4567-e89b-12d3-a456-426614174000?size=3&cursor=5&tags=a&tags=b&ex=1&ex=2&since=2024-01-02T00:00:00Z&flag=true&page=3",
+	api := newParamsAPI()
+	w := do(api, http.MethodGet, "/items/123e4567-e89b-12d3-a456-426614174000?size=3&cursor=5&tags=a&tags=b&ex=1&ex=2&since=2024-01-02T00:00:00Z&flag=true&page=3",
 		"", "X-Auth", "secret")
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
@@ -96,7 +92,7 @@ func TestParams(t *testing.T) {
 		t.Errorf("got  %v\nwant %v", got, want)
 	}
 
-	w = do(mux, http.MethodGet, "/items/123e4567-e89b-12d3-a456-426614174000?ex=7&tags=", "", "X-Auth", "secret")
+	w = do(api, http.MethodGet, "/items/123e4567-e89b-12d3-a456-426614174000?ex=7&tags=", "", "X-Auth", "secret")
 	got = nil
 	_ = json.Unmarshal(w.Body.Bytes(), &got)
 	if w.Code != http.StatusOK || !reflect.DeepEqual(got["Ex"], []any{7.0}) || !reflect.DeepEqual(got["Tags"], []any{""}) {
@@ -120,35 +116,29 @@ func TestMalformedQueries(t *testing.T) {
 	if got := problems(w); w.Code != http.StatusBadRequest || !slices.Equal(got, want) {
 		t.Errorf("status %d\ngot  %q\nwant %q", w.Code, got, want)
 	}
-	mux := http.NewServeMux()
-	config := DefaultConfig("Keys", "1")
-	config.SecuritySchemes = map[string]*SecurityScheme{"key": {Type: "apiKey", In: "query", Name: "api_key"}}
-	api := New(mux, config)
-	Register(api, Operation{Method: http.MethodGet, Path: "/health", OperationID: "get-health"}, noop)
-	Register(api, Operation{Method: http.MethodGet, Path: "/me", OperationID: "get-me", Security: []map[string][]string{{"key": nil}}}, func(ctx context.Context, in *struct {
+	api := newAPI()
+	api.Route(http.MethodGet, "/health", noop)
+	api.Route(http.MethodGet, "/me", func(ctx context.Context, in struct {
 		ID string `header:"X-Id"`
-	}) (*struct{}, error) {
-		return nil, nil
+	}) (struct{}, error) {
+		return struct{}{}, nil
 	})
-	if got := problems(do(mux, http.MethodGet, "/health?verbose=true&api_key=k", "")); !slices.Equal(got, []string{
+	if got := problems(do(api, http.MethodGet, "/health?verbose=true&api_key=k", "")); !slices.Equal(got, []string{
 		"query.verbose: additionalProperties: unknown query parameter", "query.api_key: additionalProperties: unknown query parameter",
 	}) {
 		t.Errorf("operation without parameters: %q", got)
 	}
-	if w := do(mux, http.MethodGet, "/me?api_key=k", ""); w.Code != http.StatusNoContent {
-		t.Errorf("API key in the query: %d %s", w.Code, w.Body.String())
-	}
 	req := httptest.NewRequest(http.MethodGet, "/me", nil)
 	req.Header["X-Id"] = []string{"a", "b"}
 	w = httptest.NewRecorder()
-	mux.ServeHTTP(w, req)
+	api.ServeHTTP(w, req)
 	if got := problems(w); w.Code != http.StatusBadRequest || !slices.Equal(got, []string{"header.X-Id: duplicate: repeated header"}) {
 		t.Errorf("repeated header: %d %q", w.Code, got)
 	}
 	req = httptest.NewRequest(http.MethodGet, "/me", nil)
 	req.Header["X-Id"] = []string{""}
 	w = httptest.NewRecorder()
-	mux.ServeHTTP(w, req)
+	api.ServeHTTP(w, req)
 	if w.Code != http.StatusNoContent {
 		t.Errorf("empty header: %d %s", w.Code, w.Body.String())
 	}
@@ -173,18 +163,16 @@ func TestParamErrors(t *testing.T) {
 }
 
 func TestParamErrorsCapped(t *testing.T) {
-	mux, api := newAPI()
-	Register(api, Operation{Method: http.MethodPost, Path: "/x", OperationID: "post-x"}, func(ctx context.Context, in *struct {
-		IDs  []int `query:"ids"`
-		Body struct {
-			N int `json:"n"`
-		}
-	}) (*struct{}, error) {
-		return nil, nil
+	api := newAPI()
+	api.Route(http.MethodPost, "/x", func(ctx context.Context, in struct {
+		IDs []int `query:"ids"`
+		N   int   `json:"n"`
+	}) (struct{}, error) {
+		return struct{}{}, nil
 	})
 	for _, body := range []string{`{"n":1}`, `{"n":"x"}`} {
-		w := do(mux, http.MethodPost, "/x?ids="+strings.Repeat("x&ids=", 999)+"x", body)
-		var got ErrorModel
+		w := do(api, http.MethodPost, "/x?ids="+strings.Repeat("x&ids=", 999)+"x", body)
+		var got problem
 		_ = json.Unmarshal(w.Body.Bytes(), &got)
 		if w.Code != http.StatusBadRequest || len(got.Errors) != maxErrors {
 			t.Errorf("body %s: status %d, %d errors, want 400 and %d", body, w.Code, len(got.Errors), maxErrors)
@@ -193,23 +181,23 @@ func TestParamErrorsCapped(t *testing.T) {
 }
 
 func TestIntegerParameters(t *testing.T) {
-	mux, api := newAPI()
-	Register(api, Operation{Method: http.MethodGet, Path: "/x", OperationID: "get-x"}, func(ctx context.Context, in *struct {
+	api := newAPI()
+	api.Route(http.MethodGet, "/x", func(ctx context.Context, in struct {
 		I int64    `query:"i"`
 		U uint     `query:"u"`
 		L []string `query:"l" maxItems:"2" minLength:"2"`
-	}) (*struct{ Body string }, error) {
-		return &struct{ Body string }{fmt.Sprint(in.I, in.U, in.L)}, nil
+	}) (struct{ S string }, error) {
+		return struct{ S string }{fmt.Sprint(in.I, in.U, in.L)}, nil
 	})
 	for q, want := range map[string]string{
-		"i=-42&u=7&l=ab&l=cd":       `"-42 7 [ab cd]"`,
-		"i=2.0&u=7e0":               `"2 7 []"`,
-		"i=-0.5e1&u=1E1":            `"-5 10 []"`,
-		"l=a%2Cb&l=c+d":             `"0 0 [a,b c d]"`,
-		"l=a;b&l=c%3Bd":             `"0 0 [a;b c;d]"`,
-		"i=9223372036854775807&u=0": `"9223372036854775807 0 []"`,
+		"i=-42&u=7&l=ab&l=cd":       `{"S":"-42 7 [ab cd]"}`,
+		"i=2.0&u=7e0":               `{"S":"2 7 []"}`,
+		"i=-0.5e1&u=1E1":            `{"S":"-5 10 []"}`,
+		"l=a%2Cb&l=c+d":             `{"S":"0 0 [a,b c d]"}`,
+		"l=a;b&l=c%3Bd":             `{"S":"0 0 [a;b c;d]"}`,
+		"i=9223372036854775807&u=0": `{"S":"9223372036854775807 0 []"}`,
 	} {
-		if w := do(mux, http.MethodGet, "/x?"+q, ""); w.Code != 200 || w.Body.String() != want {
+		if w := do(api, http.MethodGet, "/x?"+q, ""); w.Code != 200 || w.Body.String() != want {
 			t.Errorf("%s: %d %s, want %s", q, w.Code, w.Body.String(), want)
 		}
 	}
@@ -217,7 +205,7 @@ func TestIntegerParameters(t *testing.T) {
 		"query.i: type: invalid integer", "query.u: type: invalid integer", "query.l: minLength: expected length >= 2",
 		"query.l: maxItems: expected array length <= 2",
 	}
-	if got := problems(do(mux, http.MethodGet, "/x?i=007&u=%2B5&l=a&l=bc&l=d&l=e&l=f", "")); !slices.Equal(got, want) {
+	if got := problems(do(api, http.MethodGet, "/x?i=007&u=%2B5&l=a&l=bc&l=d&l=e&l=f", "")); !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }
@@ -294,13 +282,13 @@ type cookieEcho struct {
 }
 
 func TestCookies(t *testing.T) {
-	mux, api := newAPI()
-	Register(api, Operation{Method: http.MethodGet, Path: "/me", OperationID: "get-me"}, func(ctx context.Context, in *struct {
+	api := newAPI()
+	api.Route(http.MethodGet, "/me", func(ctx context.Context, in struct {
 		Session string `cookie:"session" required:"true" maxLength:"5"`
 		Theme   string `cookie:"theme" enum:"light,dark" default:"light"`
 		N       *int   `cookie:"n"`
-	}) (*struct{ Body cookieEcho }, error) {
-		return &struct{ Body cookieEcho }{cookieEcho{in.Session, in.Theme, in.N}}, nil
+	}) (cookieEcho, error) {
+		return cookieEcho{in.Session, in.Theme, in.N}, nil
 	})
 	for _, c := range []struct {
 		name   string
@@ -323,7 +311,7 @@ func TestCookies(t *testing.T) {
 			req.Header["Cookie"] = c.cookie
 		}
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, req)
+		api.ServeHTTP(w, req)
 		got := w.Body.String()
 		if w.Code == http.StatusBadRequest {
 			got = strings.Join(problems(w), "|")
@@ -332,7 +320,7 @@ func TestCookies(t *testing.T) {
 			t.Errorf("%s: %d\ngot  %s\nwant %s", c.name, w.Code, got, c.want)
 		}
 	}
-	srv := httptest.NewUnstartedServer(mux)
+	srv := httptest.NewUnstartedServer(api)
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
 	defer srv.Close()
@@ -348,7 +336,7 @@ func TestCookies(t *testing.T) {
 	if resp.ProtoMajor != 2 || string(b) != `{"Session":"h2","Theme":"dark","N":null}` {
 		t.Errorf("HTTP/2, cookie split by the client: %s %s", resp.Proto, b)
 	}
-	p := api.doc.Paths["/me"]["get"].Parameters[0]
+	p := docOf(api).Paths["/me"]["get"].Parameters[0]
 	if p.In != "cookie" || p.Style != "cookie" || p.Schema.Type != "string" || !p.Required {
 		t.Errorf("documented cookie: %+v", p)
 	}

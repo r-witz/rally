@@ -33,10 +33,10 @@ This file is the specification of rally: every behaviour visible to a client or 
 | 1.7 | Nesting deeper than 10,000 levels is rejected. | RFC 8259 §9 (limits allowed) | P | `TestJSONTestSuite` (`n_structure_100000_opening_arrays`) | ✅ |
 | 1.8 | Unknown members are rejected (`additionalProperties`); the document says `additionalProperties: false`. | JSON Schema allows open objects; Azure guidelines (DO fail), Zalando #109, JSON:API | S | `TestProtocol`, `TestJSONSchemaSuite` | ✅ |
 | 1.9 | A member is required unless `omitempty`, `omitzero` or a default; `null` is accepted only by a pointer without `omitempty`. | JSON Schema Validation §6.5.3 (required), §6.1.1 (type) | R | `TestProtocol`, `TestJSONSchemaSuite` | ✅ |
-| 1.10 | Bodies over `MaxBodyBytes` (1 MiB by default) get a 413. | RFC 9110 §15.5.14 | P | `TestProtocol`, `TestBodyReading` | ✅ |
+| 1.10 | Bodies over `MaxBody` (1 MiB by default) get a 413. | RFC 9110 §15.5.14 | P | `TestProtocol`, `TestBodyReading` | ✅ |
 | 1.11 | Every problem is reported, up to 100, in one response. | — | P | `TestProtocol`, `TestDecodeMaxErrors` | ✅ |
 | 1.12 | `minProperties` and `maxProperties` apply to maps; every map in a request body needs `maxProperties` (members past it are skipped, not decoded), as every list needs `maxItems` (row 11.3). | JSON Schema Validation §6.5.1, §6.5.2 | R, P | `TestExclusiveBoundsAndMultipleOf`, `TestJSONSchemaSuite` | ✅ |
-| 1.13 | A body is required unless `Body` is a pointer; an optional body may be absent or `null` (the field is nil), and `required:"true"` on a pointer body rejects both. The document says the same (`required`, nullable or not). | OAS 3.2.1 Request Body Object (`required`) | R | `TestBodies` | ✅ |
+| 1.13 | A route with body fields requires a body: an absent body gets a 400, and `null` or any non-object a 422. The document says `required: true`. | OAS 3.2.1 Request Body Object (`required`) | R | `TestBodies` | ✅ |
 
 ## 2. Numbers
 
@@ -110,7 +110,7 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 |---|---|---|---|---|---|
 | 7.1 | A path that exists with other methods gets a 405 with the complete `Allow` list. | RFC 9110 §15.5.6 (MUST send Allow) | R | `TestProtocol`, `TestUnknownRoutes` | ✅ |
 | 7.2 | `HEAD` is served for every `GET`, without a body. | RFC 9110 §9.1, §9.3.2 | R | `TestProtocol` | ✅ |
-| 7.3 | `OPTIONS` on an existing path gets a 204 with `Allow`; CORS preflights are left to a middleware wrapping the mux. | RFC 9110 §9.3.7 (servers need not implement OPTIONS; when they do, they SHOULD send Allow) | S | `TestProtocol`, `TestUnknownRoutes` | ✅ |
+| 7.3 | `OPTIONS` on an existing path gets a 204 with `Allow`; CORS preflights are left to a middleware wrapping the API. | RFC 9110 §9.3.7 (servers need not implement OPTIONS; when they do, they SHOULD send Allow) | S | `TestProtocol`, `TestUnknownRoutes` | ✅ |
 | 7.4 | Every method is documented: `QUERY` under the `query` field of its path, a method without a field of its own (`PURGE`, WebDAV methods...) under `additionalOperations`, keyed by the method. A method that is not a token panics. | RFC 10008; RFC 9110 §9.1 (a method is a token); OAS 3.2.1 Path Item Object (`query`, `additionalOperations`) | R | `TestProtocol`, `TestRegistrationPanics` | ✅ |
 | 7.5 | A path ending with `/` panics at registration (no redirect, no subtree). | rally policy; Go 1.26 redirects with 307 | P | `TestRegistrationPanics` | ✅ |
 
@@ -153,4 +153,5 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 | 11.2 | Rules that no value can pass panic. | P | `TestRegistrationPanics` | ✅ |
 | 11.3 | Every list in a request body needs `maxItems`, every map `maxProperties`. | P | `TestRegistrationPanics` | ✅ |
 | 11.4 | A struct type is used in requests or in responses, not both. | P | `TestOneDirectionPerType` | ✅ |
-| 11.5 | `New` panics for a second API on the same mux, with the fix in the message. | P | `TestNewPanics` | ✅ |
+| 11.5 | Two routes whose handlers have the same name panic, since the name is the operation ID; the message says to rename one. | P | `TestRegistrationPanics` | ✅ |
+| 11.6 | A handler error whose status the route does not declare with `Errors` is logged and sent as a 500. | P | `TestErrors` | ✅ |

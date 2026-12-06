@@ -2,6 +2,7 @@ package rally_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,40 @@ type Note struct {
 	NoteInput
 }
 
+type NoteID struct {
+	ID int `path:"id" minimum:"1"`
+}
+
+type CreatedNote struct {
+	Location string `header:"Location"`
+	Note
+}
+
+var ErrNoteNotFound = rally.Error(404, "no such note")
+
+type Notes struct {
+	mu    sync.Mutex
+	notes map[int]Note
+}
+
+func (s *Notes) CreateNote(ctx context.Context, in NoteInput) (CreatedNote, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := Note{ID: len(s.notes) + 1, NoteInput: in}
+	s.notes[n.ID] = n
+	return CreatedNote{fmt.Sprintf("/notes/%d", n.ID), n}, nil
+}
+
+func (s *Notes) GetNote(ctx context.Context, in NoteID) (Note, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.notes[in.ID]
+	if !ok {
+		return Note{}, fmt.Errorf("note %d: %w", in.ID, ErrNoteNotFound)
+	}
+	return n, nil
+}
+
 func call(h http.Handler, method, target, body string, headers ...string) {
 	r := httptest.NewRequest(method, target, strings.NewReader(body))
 	if body != "" {
@@ -37,100 +72,86 @@ func call(h http.Handler, method, target, body string, headers ...string) {
 // A small notes API: a validated request body, a 201 with a Location
 // header, a path parameter and a 404.
 func Example() {
-	var mu sync.Mutex
-	notes := map[int]Note{}
+	notes := &Notes{notes: map[int]Note{}}
 
-	mux := http.NewServeMux()
-	api := rally.New(mux, rally.DefaultConfig("Notes", "1.0.0"))
+	api := rally.New(rally.Config{Title: "Notes", Version: "1.0.0"})
+	api.Route("POST", "/notes", notes.CreateNote)
+	api.Route("GET", "/notes/{id}", notes.GetNote).Errors(ErrNoteNotFound)
 
-	rally.Register(api, rally.Operation{
-		Method:        http.MethodPost,
-		Path:          "/notes",
-		OperationID:   "create-note",
-		DefaultStatus: http.StatusCreated,
-	}, func(ctx context.Context, in *struct{ Body NoteInput }) (*struct {
-		Location string `header:"Location"`
-		Body     Note
-	}, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		n := Note{ID: len(notes) + 1, NoteInput: in.Body}
-		notes[n.ID] = n
-		return &struct {
-			Location string `header:"Location"`
-			Body     Note
-		}{fmt.Sprintf("/notes/%d", n.ID), n}, nil
-	})
-
-	rally.Register(api, rally.Operation{
-		Method:      http.MethodGet,
-		Path:        "/notes/{id}",
-		OperationID: "get-note",
-		Errors:      []int{http.StatusNotFound},
-	}, func(ctx context.Context, in *struct {
-		ID int `path:"id" minimum:"1"`
-	}) (*struct{ Body Note }, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		n, ok := notes[in.ID]
-		if !ok {
-			return nil, rally.Error404NotFound("no such note")
-		}
-		return &struct{ Body Note }{n}, nil
-	})
-
-	call(mux, http.MethodPost, "/notes", `{"title":"Groceries"}`)
-	call(mux, http.MethodPost, "/notes", `{"title":"","color":"red"}`)
-	call(mux, http.MethodGet, "/notes/1", "")
-	call(mux, http.MethodGet, "/notes/2", "")
+	call(api, "POST", "/notes", `{"title":"Groceries"}`)
+	call(api, "POST", "/notes", `{"title":"","color":"red"}`)
+	call(api, "GET", "/notes/1", "")
+	call(api, "GET", "/notes/2", "")
 	// Output:
 	// 201 /notes/1 {"id":1,"title":"Groceries","priority":"normal"}
 	// 422  {"title":"Unprocessable Entity","status":422,"detail":"validation failed","errors":[{"detail":"expected length >= 1","code":"minLength","in":"body","pointer":"/title"},{"detail":"unexpected property","code":"additionalProperties","in":"body","pointer":"/color"}]}
 	// 200  {"id":1,"title":"Groceries","priority":"normal"}
-	// 404  {"title":"Not Found","status":404,"detail":"no such note"}
+	// 404  {"title":"Not Found","status":404,"detail":"note 2: no such note"}
 }
 
-// A group shares a path prefix and middlewares. The middleware answers in
-// the API's error format with WriteError.
-func ExampleAPI_Group() {
-	mux := http.NewServeMux()
-	api := rally.New(mux, rally.DefaultConfig("Admin", "1.0.0"))
+type User struct{ Name string }
 
-	requireToken := func(next http.Handler) http.Handler {
+func checkToken(ctx context.Context, token string) (User, error) {
+	if token != "secret" {
+		return User{}, errors.New("unknown token")
+	}
+	return User{Name: "Ada"}, nil
+}
+
+type Hello struct {
+	Message string `json:"message"`
+}
+
+func SayHello(ctx context.Context, in struct {
+	Me User `auth:"bearer"`
+}) (Hello, error) {
+	return Hello{"Hello, " + in.Me.Name}, nil
+}
+
+// Routes behind Bearer require a token; their handlers get the user it
+// identifies.
+func ExampleBearer() {
+	api := rally.New(rally.Config{Title: "Hello", Version: "1.0.0"})
+	private := api.Group().Use(rally.Bearer(checkToken))
+	private.Route("GET", "/hello", SayHello)
+
+	call(api, "GET", "/hello", "")
+	call(api, "GET", "/hello", "", "Authorization", "Bearer secret")
+	// Output:
+	// 401  {"title":"Unauthorized","status":401,"detail":"missing bearer token"}
+	// 200  {"message":"Hello, Ada"}
+}
+
+var ErrReadOnly = rally.Error(503, "the API is read-only for maintenance")
+
+type Stats struct {
+	Notes int `json:"notes"`
+}
+
+func GetStats(ctx context.Context, in struct{}) (Stats, error) { return Stats{42}, nil }
+
+func ResetStats(ctx context.Context, in struct{}) (struct{}, error) { return struct{}{}, nil }
+
+// A middleware answers in the API's error format with WriteError, and the
+// group declares the error it sends.
+func ExampleGroup_Use() {
+	readOnly := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("Authorization") != "Bearer secret" {
-				err := rally.Error401Unauthorized("missing or invalid token")
-				err.Headers = http.Header{"WWW-Authenticate": {"Bearer"}}
-				api.WriteError(w, r, err)
+			if r.Method != "GET" {
+				rally.WriteError(w, r, ErrReadOnly)
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
-	admin := api.Group("/admin", requireToken)
+	api := rally.New(rally.Config{Title: "Admin", Version: "1.0.0"})
+	admin := api.Group().Use(readOnly).Errors(ErrReadOnly)
+	admin.Route("GET", "/admin/stats", GetStats)
+	admin.Route("DELETE", "/admin/stats", ResetStats)
 
-	rally.Register(admin, rally.Operation{
-		Method:      http.MethodGet,
-		Path:        "/stats",
-		OperationID: "get-stats",
-		Errors:      []int{http.StatusUnauthorized},
-	}, func(ctx context.Context, in *struct{}) (*struct {
-		Body struct {
-			Notes int `json:"notes"`
-		}
-	}, error) {
-		out := &struct {
-			Body struct {
-				Notes int `json:"notes"`
-			}
-		}{}
-		out.Body.Notes = 42
-		return out, nil
-	})
-
-	call(mux, http.MethodGet, "/admin/stats", "")
-	call(mux, http.MethodGet, "/admin/stats", "", "Authorization", "Bearer secret")
+	call(api, "GET", "/admin/stats", "")
+	call(api, "DELETE", "/admin/stats", "")
 	// Output:
-	// 401  {"title":"Unauthorized","status":401,"detail":"missing or invalid token"}
 	// 200  {"notes":42}
+	// 503  {"title":"Service Unavailable","status":503,"detail":"the API is read-only for maintenance"}
 }

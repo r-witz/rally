@@ -11,40 +11,34 @@ import (
 )
 
 func TestOpenAPIDocumentation(t *testing.T) {
-	config := DefaultConfig("Docs", "1")
-	config.Security = []map[string][]string{{"bearer": nil}}
-	config.SecuritySchemes = map[string]*SecurityScheme{"bearer": {Type: "http", Scheme: "bearer"}}
-	api := New(http.NewServeMux(), config)
-	Register(api, Operation{Method: http.MethodGet, Path: "/a/{x}/{y}", OperationID: "get-a-x-y", Errors: []int{404}, Security: []map[string][]string{}},
-		func(ctx context.Context, in *struct {
-			X int `path:"x"`
-		}) (*struct{ Body []string }, error) {
-			return nil, nil
-		})
-	type secret struct {
-		Key string `json:"key"`
-	}
-	Register(api, Operation{Method: http.MethodGet, Path: "/internal", OperationID: "internal", Hidden: true},
-		func(ctx context.Context, in *struct{}) (*struct{ Body secret }, error) { return nil, nil })
-	op := api.doc.Paths["/a/{x}/{y}"]["get"]
+	api := newAPI()
+	api.Route(http.MethodGet, "/a/{x}/{y}", func(ctx context.Context, in struct {
+		X int `path:"x"`
+	}) (struct {
+		L []string `json:"l"`
+	}, error) {
+		return struct {
+			L []string `json:"l"`
+		}{}, nil
+	}).Errors(Error(404, "no a"))
+	op := docOf(api).Paths["/a/{x}/{y}"]["get"]
 	if len(op.Parameters) != 2 || op.Parameters[1].Name != "y" || op.Parameters[1].In != "path" {
 		t.Errorf("undeclared path parameter not documented: %+v", op.Parameters)
 	}
 	if codes := slices.Sorted(maps.Keys(op.Responses)); !slices.Equal(codes, []string{"200", "400", "404", "406", "500"}) {
 		t.Errorf("responses %v", codes)
 	}
-	b, err := api.OpenAPIJSON()
+	private := api.Group().Use(Bearer(checkUser))
+	private.Route(http.MethodGet, "/b", noop)
+	b, err := api.OpenAPI()
 	if err != nil || !json.Valid(b) {
 		t.Fatalf("invalid document: %v", err)
 	}
 	if !strings.Contains(string(b), `"security":[{"bearer":[]}]`) {
-		t.Error("scopes must be a list, even when nil")
+		t.Error("scopes must be a list, even when empty")
 	}
-	if !strings.Contains(string(b), `"security":[]`) {
-		t.Error("an operation without security must say so: security: []")
-	}
-	if strings.Contains(string(b), "secret") || strings.Contains(string(b), "internal") {
-		t.Errorf("hidden operation documented: %s", b)
+	if strings.Count(string(b), `"security"`) != 1 {
+		t.Errorf("a public route must not list security: %s", b)
 	}
 }
 
@@ -67,25 +61,22 @@ type describedPet struct {
 
 type describedOutput struct {
 	ETag string `header:"ETag" description:"Version of the pet." example:"\"1\""`
-	Body describedPet
+	describedPet
 }
 
 func TestDescriptionsExamplesAndResponseEnums(t *testing.T) {
 	logs := captureLogs(t)
-	mux, api := newAPI()
+	api := newAPI()
 	var reply describedOutput
-	Register(api, Operation{Method: http.MethodPost, Path: "/pets/{id}", OperationID: "create-pet"}, func(ctx context.Context, in *struct {
+	api.Route(http.MethodPost, "/pets/{id}", func(ctx context.Context, in struct {
 		ID    int   `path:"id" description:"The pet ID." example:"7"`
 		Level level `query:"level" default:"high" example:"low"`
-		Body  struct {
-			kindFields
-			Tags []string `json:"tags,omitempty" maxItems:"2" enum:"a,b" example:"a,b"`
-		}
-	}) (*describedOutput, error) {
-		out := reply
-		return &out, nil
-	})
-	b, err := api.OpenAPIJSON()
+		kindFields
+		Tags []string `json:"tags,omitempty" maxItems:"2" enum:"a,b" example:"a,b"`
+	}) (describedOutput, error) {
+		return reply, nil
+	}).Status(http.StatusOK)
+	b, err := api.OpenAPI()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,9 +104,9 @@ func TestDescriptionsExamplesAndResponseEnums(t *testing.T) {
 		{describedPet{kindFields{"dog"}, nil, []string{"y"}, nil}, http.StatusInternalServerError},
 		{describedPet{kindFields{"dog"}, nil, nil, &[]string{"d"}}, http.StatusInternalServerError},
 	} {
-		reply.Body = c.pet
+		reply.describedPet = c.pet
 		logs.Reset()
-		if w := do(mux, http.MethodPost, "/pets/1", `{"kind":"dog"}`); w.Code != c.code || (c.code == http.StatusInternalServerError) != strings.Contains(logs.String(), "not one of its enum values") {
+		if w := do(api, http.MethodPost, "/pets/1", `{"kind":"dog"}`); w.Code != c.code || (c.code == http.StatusInternalServerError) != strings.Contains(logs.String(), "not one of its enum values") {
 			t.Errorf("%+v: %d %s, logs %q", c.pet, w.Code, w.Body.String(), logs.String())
 		}
 	}

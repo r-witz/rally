@@ -51,37 +51,41 @@ type protoBodyOut struct {
 	List []int     `json:"list,omitempty"`
 }
 
-func protoAPI() (*http.ServeMux, *rally.API) {
-	mux := http.NewServeMux()
-	api := rally.New(mux, rally.Config{MaxBodyBytes: 1000})
-	rally.Register(api, rally.Operation{Method: http.MethodGet, Path: "/q", OperationID: "q"},
-		func(_ context.Context, in *protoIn) (*struct{ Body protoOut }, error) {
-			return &struct{ Body protoOut }{protoOut{in.Tags, in.N, in.F, in.S, in.B, in.H, in.C}}, nil
-		})
-	rally.Register(api, rally.Operation{Method: http.MethodPost, Path: "/b", OperationID: "b"},
-		func(_ context.Context, in *struct{ Body protoBody }) (*struct{ Body protoBodyOut }, error) {
-			return &struct{ Body protoBodyOut }{protoBodyOut(in.Body)}, nil
-		})
-	rally.Register(api, rally.Operation{Method: http.MethodGet, Path: "/lmt", OperationID: "lmt"},
-		func(context.Context, *struct{}) (*struct{ Body time.Time }, error) {
-			loc := time.FixedZone("LMT", 561)
-			return &struct{ Body time.Time }{time.Date(1900, 1, 1, 0, 9, 21, 0, loc)}, nil
-		})
-	rally.Register(api, rally.Operation{Method: http.MethodGet, Path: "/p/{id}", OperationID: "p"},
-		func(_ context.Context, in *struct {
-			ID string `path:"id"`
-		}) (*struct{ Body string }, error) {
-			return &struct{ Body string }{in.ID}, nil
-		})
-	rally.Register(api, rally.Operation{Method: "QUERY", Path: "/search", OperationID: "search"},
-		func(_ context.Context, in *struct{ Body protoQuery }) (*struct{ Body protoBodyOut }, error) {
-			return &struct{ Body protoBodyOut }{protoBodyOut{Age: in.Body.Age}}, nil
-		})
-	rally.Register(api, rally.Operation{Method: "PURGE", Path: "/search", OperationID: "purge-search"},
-		func(context.Context, *struct{}) (*struct{ Body string }, error) {
-			return &struct{ Body string }{"purged"}, nil
-		})
-	return mux, api
+func protoAPI() *rally.API {
+	api := rally.New(rally.Config{MaxBody: 1000})
+	api.Route(http.MethodGet, "/q", func(_ context.Context, in protoIn) (protoOut, error) {
+		return protoOut(in), nil
+	})
+	api.Route(http.MethodPost, "/b", func(_ context.Context, in protoBody) (protoBodyOut, error) {
+		return protoBodyOut(in), nil
+	})
+	api.Route(http.MethodGet, "/lmt", func(context.Context, struct{}) (struct {
+		T time.Time `json:"t"`
+	}, error) {
+		return struct {
+			T time.Time `json:"t"`
+		}{time.Date(1900, 1, 1, 0, 9, 21, 0, time.FixedZone("LMT", 561))}, nil
+	})
+	api.Route(http.MethodGet, "/p/{id}", func(_ context.Context, in struct {
+		ID string `path:"id"`
+	}) (struct {
+		ID string `json:"id"`
+	}, error) {
+		return struct {
+			ID string `json:"id"`
+		}{in.ID}, nil
+	})
+	api.Route("QUERY", "/search", func(_ context.Context, in protoQuery) (protoBodyOut, error) {
+		return protoBodyOut{Age: in.Age}, nil
+	})
+	api.Route("PURGE", "/search", func(context.Context, struct{}) (struct {
+		S string `json:"s"`
+	}, error) {
+		return struct {
+			S string `json:"s"`
+		}{"purged"}, nil
+	})
+	return api
 }
 
 type protoQuery struct {
@@ -91,8 +95,8 @@ type protoQuery struct {
 // TestProtocol checks the rows of docs/PROFILE.md about query strings,
 // headers, content negotiation, methods and errors.
 func TestProtocol(t *testing.T) {
-	h, api := protoAPI()
-	raw, err := api.OpenAPIJSON()
+	h := protoAPI()
+	raw, err := h.OpenAPI()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,9 +120,9 @@ func TestProtocol(t *testing.T) {
 	}
 	for _, c := range []req{
 		{row: "4.1", method: "GET", target: "/q?s=a+b%2Bc", status: 200, want: `"s":"a b+c"`},
-		{row: "5.1", method: "GET", target: "/p/a%20b%2Fc+d", status: 200, want: `"a b/c+d"`},
+		{row: "5.1", method: "GET", target: "/p/a%20b%2Fc+d", status: 200, want: `"id":"a b/c+d"`},
 		{row: "6.1", method: "POST", target: "/b", ct: "application/xml", body: `{"age":1}`, status: 415},
-		{row: "6.3", method: "POST", target: "/b", ct: "application/json; charset=latin1", body: `{"age":1}`, status: 200},
+		{row: "6.3", method: "POST", target: "/b", ct: "application/json; charset=latin1", body: `{"age":1}`, status: 201},
 		{row: "9.2", method: "GET", target: "/q?n=x", status: 400, want: `"in":"query","parameter":"n"`},
 		{row: "4.2", method: "GET", target: "/q?tag=a&tag=b,c", status: 200, want: `"tags":["a","b,c"]`},
 		{row: "4.2", method: "GET", target: "/q?tag%5B%5D=a", status: 400, want: `"code":"additionalProperties"`},
@@ -142,16 +146,16 @@ func TestProtocol(t *testing.T) {
 		{row: "5.6", method: "GET", target: "/q", header: map[string][]string{"Cookie": {"x=a b; c=ok"}}, status: 200, want: `"c":"ok"`},
 		{row: "5.6", method: "GET", target: "/q", header: map[string][]string{"Cookie": {"c=a b"}}, status: 400, want: `"in":"cookie","parameter":"c"`},
 		{row: "6.1", method: "POST", target: "/b", ct: "text/plain", body: `{"age":1}`, status: 415},
-		{row: "6.1", method: "POST", target: "/b", ct: "application/merge-patch+json", body: `{"age":1}`, status: 200},
+		{row: "6.1", method: "POST", target: "/b", ct: "application/merge-patch+json", body: `{"age":1}`, status: 201},
 		{row: "6.2", method: "POST", target: "/b", body: `{"age":1}`, status: 415},
-		{row: "6.3", method: "POST", target: "/b", ct: "application/json; charset=utf-8", body: `{"age":1}`, status: 200},
+		{row: "6.3", method: "POST", target: "/b", ct: "application/json; charset=utf-8", body: `{"age":1}`, status: 201},
 		{row: "6.4", method: "GET", target: "/q", header: map[string][]string{"Accept": {"text/html"}}, status: 406},
 		{row: "6.4", method: "GET", target: "/q", header: map[string][]string{"Accept": {"text/html,*/*;q=0.8"}}, status: 200},
 		{row: "7.1", method: "DELETE", target: "/q", status: 405, want: "Allow: GET, HEAD, OPTIONS"},
 		{row: "7.2", method: "HEAD", target: "/q", status: 200},
 		{row: "7.3", method: "OPTIONS", target: "/b", status: 204, want: "Allow: POST, OPTIONS"},
-		{row: "8.2", method: "GET", target: "/lmt", status: 200, want: `"1900-01-01T00:00:00Z"`},
-		{row: "2.1", method: "POST", target: "/b", ct: "application/json", body: `{"age":36.0}`, status: 200, want: `{"age":36}`},
+		{row: "8.2", method: "GET", target: "/lmt", status: 200, want: `"t":"1900-01-01T00:00:00Z"`},
+		{row: "2.1", method: "POST", target: "/b", ct: "application/json", body: `{"age":36.0}`, status: 201, want: `{"age":36}`},
 		{row: "2.1", method: "POST", target: "/b", ct: "application/json", body: `{"age":3.65e1}`, status: 422, want: `"code":"type"`},
 		{row: "2.2", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"f":1e400}`, status: 422, deviation: "2.2"},
 		{row: "2.2", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"g":1e39}`, status: 422, deviation: "2.2"},
@@ -163,14 +167,14 @@ func TestProtocol(t *testing.T) {
 		{row: "1.9", method: "POST", target: "/b", ct: "application/json", body: `{"age":null}`, status: 422, want: `"code":"type"`},
 		{row: "1.10", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"name":"` + strings.Repeat("x", 1000) + `"}`, status: 413},
 		{row: "1.11", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"list":[` + strings.Repeat(`"x",`, 150) + `1]}`, status: 422, want: strings.Repeat(`"code":"type"`, 1)},
-		{row: "3.9", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"id":"123E4567-E89B-12D3-A456-426614174000"}`, status: 200, want: `"id":"123e4567-e89b-12d3-a456-426614174000"`},
+		{row: "3.9", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"id":"123E4567-E89B-12D3-A456-426614174000"}`, status: 201, want: `"id":"123e4567-e89b-12d3-a456-426614174000"`},
 		{row: "3.9", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"id":"{123e4567-e89b-12d3-a456-426614174000}"}`, status: 422, want: `"code":"format"`},
 		{row: "3.9", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"id":"urn:uuid:123e4567-e89b-12d3-a456-426614174000"}`, status: 422, want: `"code":"format"`},
 		{row: "3.9", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"id":"123e4567e89b12d3a456426614174000"}`, status: 422, want: `"code":"format"`},
 		{row: "9.4", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"name":"secret"}`, status: 422, want: `"code":"maxLength"`},
 		{row: "7.4", method: "QUERY", target: "/search", ct: "application/json", body: `{"age":3}`, status: 200, want: `"age":3`},
-		{row: "7.4", method: "PURGE", target: "/search", status: 200, want: `"purged"`},
-		{row: "6.5", method: "POST", target: "/b", ct: "application/json", body: `{"age":1}`, status: 200, want: `"age":1`},
+		{row: "7.4", method: "PURGE", target: "/search", status: 200, want: `"s":"purged"`},
+		{row: "6.5", method: "POST", target: "/b", ct: "application/json", body: `{"age":1}`, status: 201, want: `"age":1`},
 		{row: "9.1", method: "POST", target: "/b", ct: "application/json", body: `{"age":"x"}`, status: 422, want: `"pointer":"/age"`},
 	} {
 		r := httptest.NewRequest(c.method, c.target, strings.NewReader(c.body))
