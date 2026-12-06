@@ -2,46 +2,55 @@
 
 Everything rally does, feature by feature. The [README](../README.md) has the overview and a first example; the API reference and runnable examples are on [pkg.go.dev](https://pkg.go.dev/github.com/r-witz/rally).
 
-- [Operations](#operations) · [Inputs](#inputs) · [Outputs](#outputs) · [One type per direction](#one-type-per-direction)
+- [Routes](#routes) · [Inputs](#inputs) · [Outputs](#outputs) · [One type per direction](#one-type-per-direction)
 - [Validation tags](#validation-tags) · [Documentation tags](#documentation-tags)
 - [What is rejected](#what-is-rejected) · [Errors](#errors)
 - [The OpenAPI document](#the-openapi-document)
-- [Middlewares and groups](#middlewares-and-groups) · [Recipes](#recipes) · [What rally does not support](#what-rally-does-not-support)
+- [Middlewares and groups](#middlewares-and-groups) · [Authentication](#authentication) · [Recipes](#recipes) · [What rally does not support](#what-rally-does-not-support)
 
-## Operations
+## Routes
 
-`rally.Register` adds an operation, and is the only way to add one:
+An API is an `http.Handler`. `Route` adds a route: a method, a path and a handler.
 
 ```go
-rally.Register(api, rally.Operation{
-	Method:      http.MethodGet,
-	Path:        "/notes/{id}",
-	OperationID: "get-note",
-	Errors:      []int{http.StatusNotFound},
-}, func(ctx context.Context, in *struct {
+var ErrNoteNotFound = rally.Error(404, "no such note")
+
+type NoteID struct {
 	ID int `path:"id" minimum:"1"`
-}) (*struct{ Body Note }, error) {
+}
+
+func getNote(ctx context.Context, in NoteID) (Note, error) {
 	n, ok := notes[in.ID]
 	if !ok {
-		return nil, rally.Error404NotFound("no such note")
+		return Note{}, ErrNoteNotFound
 	}
-	return &struct{ Body Note }{n}, nil
-})
+	return n, nil
+}
+
+func main() {
+	api := rally.New(rally.Config{Title: "Notes", Version: "1.0.0"})
+	api.Route("GET", "/notes/{id}", getNote).Errors(ErrNoteNotFound)
+	http.ListenAndServe(":8888", api)
+}
 ```
 
-A handler is `func(context.Context, *Input) (*Output, error)`. Its **input struct** declares the parameters and the body it reads (see [Inputs](#inputs)), its **output struct** the status, the headers and the body it writes (see [Outputs](#outputs)). Both can be named or anonymous, and a handler that reads nothing takes `*struct{}`.
+A handler is `func(context.Context, I) (O, error)`, where `I` and `O` are structs, named or anonymous. The **input** declares the parameters and the body the handler reads (see [Inputs](#inputs)), the **output** the headers and the body it writes (see [Outputs](#outputs)). A handler that reads or writes nothing uses `struct{}`.
 
-Fields of `rally.Operation`:
+- **The method** is any HTTP method: `"GET"`, `"POST"`, `"QUERY"`, `"PURGE"`...
+- **The path** is an `http.ServeMux` pattern: `/notes/{id}`, `/files/{path...}`, `/{$}`.
+- **The operation ID** in the document is the handler's name (`getNote`, or `CreateNote` for the method value `store.CreateNote`); generated clients name their methods after it. An anonymous function gets one made from the method and the path: `getNotesById`. Two routes with the same operation ID panic: rename one of the handlers.
+- **The summary** is the operation ID in words (`Get note`), and **the tag** is the first segment of the path, after a version segment such as `v1` (`notes`).
+- **The success status** is 204 when the output has no body (except for `HEAD`), 201 for `POST`, and 200 otherwise.
 
-- **`Method`, `Path`, `OperationID`.** Required. `Path` is an `http.ServeMux` pattern: `/notes/{id}`, `/files/{path...}`, `/{$}`. The operation ID is unique; generated clients name their methods after it.
-- **`Summary`, `Description`, `Tags`, `Deprecated`.** Documentation.
-- **`DefaultStatus`.** The success status. By default, 200 with a body or for `HEAD`, 204 otherwise.
-- **`Statuses`.** Other success statuses (200 to 399) the handler may set through the `Status` field of its output (see [Outputs](#outputs)).
-- **`Errors`.** Error statuses (400 to 599) your handler or middlewares send, to document them.
-- **`Security`.** Overrides `Config.Security`; an empty list documents an operation without authentication. rally only documents security requirements: checking credentials is a middleware's job.
-- **`MaxBodyBytes`.** Overrides `Config.MaxBodyBytes` (1 MiB by default).
-- **`Hidden`.** Served but not documented.
-- **`Middlewares`.** `func(http.Handler) http.Handler`, outermost first.
+`Route` returns the route, whose methods can be chained:
+
+| Method | Effect |
+|---|---|
+| `.Errors(errs...)` | Declares the errors the handler and the route's middlewares return (see [Errors](#errors)). |
+| `.Use(mws...)` | Adds middlewares to this route only (see [Middlewares and groups](#middlewares-and-groups)). |
+| `.Status(code)` | Sets the success status, from 200 to 399. |
+| `.Doc(text)` | Describes the route in the document. |
+| `.Deprecated()` | Marks the route as deprecated in the document. |
 
 ## Inputs
 
@@ -63,19 +72,11 @@ type ListNotesInput struct {
 - **`required:"true"`** makes a query, header or cookie parameter required.
 - **Cookies** are read from the `Cookie` header exactly as sent, without percent-decoding. Cookies that are not parameters are ignored.
 - **Embedded structs** are searched for parameters too, e.g. a shared `Pagination`.
+- **`auth:"bearer"`** receives the authenticated user (see [Authentication](#authentication)).
 
 ### Body
 
-```go
-type CreateNoteInput struct {
-	Body NoteInput // required JSON body
-}
-```
-
-- **`Body T`** is a required JSON body.
-- **`Body *T`** is optional: it is nil when the request has no body, or when the body is `null`. With `required:"true"`, the body must be present and not `null`.
-
-A field of the body is required unless it has `omitempty`, `omitzero` or a `default`:
+The fields of the input without a parameter tag are the properties of the JSON object in the request body:
 
 ```go
 type NoteInput struct {
@@ -86,7 +87,17 @@ type NoteInput struct {
 	// optional, "normal" when absent
 	Priority string `json:"priority,omitempty" enum:"low,normal,high" default:"normal"`
 }
+
+type UpdateNoteInput struct {
+	ID int `path:"id"` // a parameter
+	NoteInput         // the body: title, tags, priority
+}
 ```
+
+- **A route with body fields requires a body**: an absent body gets a 400, and `null` or anything else than an object a 422.
+- **A field of the body is required** unless it has `omitempty`, `omitzero` or a `default`.
+- **`GET` and `HEAD` routes** have no body: a field without a parameter tag panics, which catches a misspelled tag such as `qeury`.
+- **Parameter tags** only work at the top of the input, or in a struct it embeds. In a nested type, they panic.
 
 `PATCH` bodies use pointer fields with `omitempty`: an absent property leaves its field nil.
 
@@ -101,23 +112,18 @@ type NotePatch struct {
 
 ## Outputs
 
+The fields of the output tagged `header` are response headers; the others are the properties of the JSON object in the response body:
+
 ```go
-type GetNoteOutput struct {
-	Status  int            // optional: DefaultStatus or one of Operation.Statuses
-	ETag    string         `header:"ETag"`       // a response header, omitted when empty
-	Cookies []*http.Cookie `header:"Set-Cookie"` // one Set-Cookie line per cookie
-	Body    Note           // JSON body, never sent with 204, 205 and 304
+type CreatedNote struct {
+	Location string         `header:"Location"`   // a response header, omitted when empty
+	Cookies  []*http.Cookie `header:"Set-Cookie"` // one Set-Cookie line per cookie
+	Note                                         // the body: id, title, tags, priority
 }
 ```
 
-When the output struct has no `Body`, the handler may return `nil, nil`.
-
-These mistakes in an output are logged and answered with a 500:
-
-- a nil output without an error, when the output struct has a `Body`;
-- a `Status` outside `DefaultStatus` and `Statuses`;
-- an invalid `Set-Cookie` cookie;
-- a response field with an `enum` whose value is outside the list.
+- **No body** is sent with 204, 205 and 304, nor when the output has no body fields.
+- **These mistakes** are logged and answered with a 500: an invalid `Set-Cookie` cookie; a response field with an `enum` whose value is outside the list; a handler error whose status the route does not declare (see [Errors](#errors)).
 
 `enum` is the only rule checked on responses, so that generated clients can rely on the list (TypeScript unions, Dart enums). Any other rule, or a `default`, written in a response type panics at registration.
 
@@ -149,7 +155,7 @@ A field of struct type cannot be shared this way: give it a type per direction t
 |---|---|---|
 | `json` | body fields | Name, `omitempty`, `omitzero`. Which fields are required: see [Body](#body). |
 | `default` | body fields, query, header and cookie parameters | Applies when the value is absent. Lists are comma-separated: `default:"a,b"`. |
-| `required:"true"` | query, header and cookie parameters, `Body *T` | Path parameters are always required. |
+| `required:"true"` | query, header and cookie parameters | Path parameters are always required. |
 | `enum:"a,b"` | strings, numbers, text types such as `netip.Addr` | Also checked on responses (see [Outputs](#outputs)). |
 | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` | numbers | Compared exactly, without float rounding. An integer must also fit its Go type. |
 | `multipleOf` | numbers | The tag value is greater than 0. The check is exact: `0.3` is a multiple of `0.1`. |
@@ -162,7 +168,7 @@ A field of struct type cannot be shared this way: give it a type per direction t
 - On a list, the scalar tags (such as `enum`, `pattern` or `minLength`) apply to its items.
 - `uuid.UUID` and `time.Time` are checked by their type and take no string tag.
 - Patterns are compiled at registration and matched in time proportional to the string. Not supported: lookaround, backreferences, named groups, Unicode properties other than a category or a script, repetition counts over 1000, and Go-only syntax such as `(?i)`.
-- Anything else, such as rules across fields, belongs in the handler: `return nil, rally.Error422UnprocessableEntity("...")`.
+- Anything else, such as rules across fields, belongs in the handler: return an error made by `rally.Error(422, "...")` (see [Errors](#errors)).
 
 ## Documentation tags
 
@@ -187,14 +193,13 @@ Each of these is a panic that says how to fix it, for example:
 rally: unknown tag "minLenght" on main.NoteInput.Title, did you mean "minLength"?
 ```
 
-- **Tags.** Misspelled tags (`minLenght`), unsupported ones (such as `format`, `nullable`, `readOnly`, `const`, `doc` or `examples`), and tags placed where they have no effect. Tags of other libraries are ignored, not rejected: `validate` and `binding` (Gin) are accepted and check nothing.
+- **Tags.** Misspelled tags (`minLenght`, `qeury`), unsupported ones (such as `format`, `nullable`, `readOnly`, `const`, `doc` or `examples`), and tags placed where they have no effect. Tags of other libraries are ignored, not rejected: `validate` and `binding` (Gin) are accepted and check nothing.
 - **Rules.** Rules that no value can pass (`minimum:"10" maximum:"1"`, `minimum:"200"` on an `int8`, an enum value that breaks `maxLength`), and defaults or examples that break their rules.
-- **Bodies.** A list in a request body without `maxItems`, a map without `maxProperties`, a type used in both directions.
-- **Fields.** Exported fields of input and output structs that are not a parameter, `Body`, `Status` or a header; unexported fields with a parameter tag.
+- **Bodies.** A list in a request body without `maxItems`, a map without `maxProperties`, a type used in both directions, body fields on a `GET` or `HEAD` route, parameter tags in a nested type.
+- **Fields.** Unexported fields with a parameter tag; `auth:"bearer"` on a route without `Bearer`, or on a field whose type is not the user's.
 - **Headers and cookies.** Invalid header and cookie names; the `Host` and `Cookie` headers (use `cookie:"name"`); a `Set-Cookie` header that is not a `[]*http.Cookie`.
 - **Types.** Unsupported types, such as interfaces, `[]byte`, arrays, maps with non-string keys, or a type with a custom `MarshalJSON`.
-- **Operations.** A path ending with `/` (unless hidden), two paths that differ only by parameter names, an unknown security scheme, statuses out of range, `Statuses` without a `Status` field and the reverse.
-- **`rally.New`.** A second API on the same mux.
+- **Routes.** A path ending with `/`, two paths that differ only by parameter names, two handlers with the same name, a status out of range, an error not made by `rally.Error`, `Use` or `Errors` on a group that already has routes, `Bearer` on a single route.
 
 ### At request time
 
@@ -204,8 +209,9 @@ Each of these is answered with a [problem](#errors) that lists every error (up t
 |---|---|
 | `400` | A query parameter is unknown. A parameter is repeated (unless it is a list), malformed, or breaks its type or rules. A header is sent twice. |
 | `400` | The JSON is malformed, or the body is missing. |
-| `406` | `Accept` excludes `application/json` on an operation that answers with a body. |
-| `413` | The body is larger than `MaxBodyBytes`. |
+| `401` | A route behind `Bearer` gets no token, or one the check rejects. |
+| `406` | `Accept` excludes `application/json` on a route that answers with a body. |
+| `413` | The body is larger than `Config.MaxBody` (1 MiB by default). |
 | `415` | A body has no `Content-Type`, or one that is neither `application/json` nor `+json`. |
 | `422` | The body breaks its schema. When a parameter is invalid too, the status is `400` and the errors of both are listed. |
 
@@ -248,20 +254,27 @@ Rejected values are never echoed.
 
 Where errors come from:
 
-- **Handlers** return a `*rally.ErrorModel` to choose the response: `rally.Error404NotFound("...")` and the other helpers, or `rally.NewError(status, msg, details...)`. Its `Headers` are sent too (`WWW-Authenticate`, for example). Any other error is logged with `slog` and answered with a generic 500.
-- **Middlewares** call `api.WriteError(w, r, err)`, which behaves the same way.
+- **Handlers** return an error made by `rally.Error(status, msg, details...)`, declared once and listed in the route's `Errors`:
+  ```go
+  var ErrNoteNotFound = rally.Error(404, "no such note")
+
+  api.Route("GET", "/notes/{id}", getNote).Errors(ErrNoteNotFound)
+  ```
+  Wrap it with `%w` to add details: `fmt.Errorf("note %d: %w", id, ErrNoteNotFound)` sends `"detail": "note 2: no such note"`. Any other error, or one whose status the route does not declare, is logged with `slog` and answered with a generic 500: the document lists every status a client can get.
+- **Middlewares** call `rally.WriteError(w, r, err)`, which behaves the same way. Declare their errors with `Errors` on the API, the group or the route.
 - **Panics** are logged with their stack and answered with a 500.
-- **Unknown routes** get a 404, or a 405 with `Allow`; `OPTIONS` on an existing path gets a 204 with `Allow`. `rally.New` registers the pattern `/` for this, which is why one mux holds one API.
+- **Unknown routes** get a 404, or a 405 with `Allow`; `OPTIONS` on an existing path gets a 204 with `Allow`.
 
 ## The OpenAPI document
 
-rally serves the document at `Config.OpenAPIPath` (`/openapi.json`), and a [Scalar](https://github.com/scalar/scalar) reference page at `Config.DocsPath` (`/docs`). Set `DocsPath` to `""` to drop the page, `OpenAPIPath` to `""` to serve neither. The page loads Scalar from jsDelivr (pinned version, subresource integrity), so the browser needs internet access. `api.OpenAPIJSON()` returns the document, e.g. to commit it and diff it in CI.
+rally serves the document at `/openapi.json`, and a [Scalar](https://github.com/scalar/scalar) reference page at `/docs`; `Config.HideDocs` serves neither. The page loads Scalar from jsDelivr (pinned version, subresource integrity), so the browser needs internet access. `api.OpenAPI()` returns the document, e.g. to commit it and diff it in CI.
 
 - **Version.** OpenAPI 3.2.1 (JSON Schema 2020-12), checked against the official schema. Every method is documented, `QUERY` included. Some tools do not read OpenAPI 3.2 yet: see the tests below.
+- **Configuration.** `Config` gives the title, version, description and servers.
 - **Names.** Named structs become components (`Page[User]` becomes `PageUser`); anonymous bodies are named after their operation (`CreateNoteRequest`).
 - **Schemas.** Request schemas show `required`, rules and defaults as the decoder applies them. Response schemas mark as `required` what is always written. A pointer without `omitempty` is nullable; nil slices and maps are sent as `[]` and `{}`.
-- **Statuses.** Every status rally sends is documented: 400 and 500 on every operation; 406 on operations with a response body; 413, 415 and 422 on operations with a request body; plus your `DefaultStatus`, `Statuses` and `Errors`.
-- **Configuration.** Info, servers, tags and security schemes come from `rally.Config`. A query parameter named by an `apiKey` scheme is accepted, not rejected as unknown, on the operations that require that scheme.
+- **Statuses.** Every status a client can get is documented: 400 and 500 on every route; 406 on routes with a response body; 413, 415 and 422 on routes with a request body; 401 behind `Bearer`; the success status and the declared errors, each described by its messages.
+- **Security.** Routes behind `Bearer` require the `bearer` scheme.
 
 Tool tests:
 
@@ -270,26 +283,50 @@ Tool tests:
 
 ## Middlewares and groups
 
-Middlewares are plain `func(http.Handler) http.Handler`, so existing ones (logging, tracing, auth, compression) apply as they are.
+Middlewares are plain `func(http.Handler) http.Handler`, so existing ones (logging, tracing, compression) apply as they are. They go on the API, on a group or on a route:
 
 ```go
-v1 := api.Group("/v1", authMiddleware) // prefix and middlewares, same document
-
-rally.Register(v1, rally.Operation{
-	Method:      http.MethodPost,
-	Path:        "/items", // served at /v1/items
-	OperationID: "create-item",
-	Middlewares: []func(http.Handler) http.Handler{rateLimit},
-}, createItem)
+api.Use(logging)                                     // every route
+admin := api.Group().Use(readOnly).Errors(ErrReadOnly) // the group's routes
+admin.Route("DELETE", "/admin/stats", resetStats).Use(rateLimit) // this route
 ```
 
-A middleware passes values to handlers through the request context (`r.WithContext`), and reports errors in the API's format with `api.WriteError`.
+- **Order.** A request goes through the API's middlewares, then those of the groups around the route, outermost first, then the route's, then the handler.
+- **Groups** share middlewares and declared errors, and can be nested. They do not change paths or the document.
+- **`Use` and `Errors`** on the API or a group come before its first route, so that every route gets them.
+- **Middlewares wrap routes only**: the 404, 405 and `OPTIONS` answers and the document are not wrapped. For a middleware that sees every request, wrap the API itself (see [CORS](#cors)).
+
+A middleware passes values to handlers through the request context (`r.WithContext`), and reports errors in the API's format with `rally.WriteError`.
+
+## Authentication
+
+`rally.Bearer` is a middleware that requires a bearer token (RFC 6750) and gives it to your check, which returns the user. Handlers get the user in an input field of the same type tagged `auth:"bearer"`:
+
+```go
+func checkToken(ctx context.Context, token string) (User, error) {
+	// look the token up; an error means 401
+}
+
+func sayHello(ctx context.Context, in struct {
+	Me User `auth:"bearer"`
+}) (Hello, error) {
+	return Hello{"Hello, " + in.Me.Name}, nil
+}
+
+private := api.Group().Use(rally.Bearer(checkToken))
+private.Route("GET", "/hello", sayHello)
+api.Route("GET", "/health", health) // public: outside the group
+```
+
+- **Without a token**, or with one the check rejects, the request gets a 401 with `WWW-Authenticate`. An error made by `rally.Error` in the check is sent as is: declare it in `Errors`.
+- **Public routes** are the routes outside the group.
+- **The document** lists the `bearer` scheme and the 401 on every route behind it.
 
 ## Recipes
 
 ### CORS
 
-Wrap the whole mux: `http.ListenAndServe(addr, cors(mux))`. A group middleware is not enough: rally answers `OPTIONS` itself from the pattern `/`, which group middlewares do not wrap.
+Wrap the whole API: `http.ListenAndServe(addr, cors(api))`. `api.Use` is not enough: rally answers `OPTIONS` itself, outside the routes' middlewares.
 
 ### Timeouts
 
@@ -297,31 +334,30 @@ rally limits body sizes but sets no deadlines: configure `ReadHeaderTimeout`, `R
 
 ### Routes outside the API
 
-rally handles JSON only. Other routes registered on the same mux take precedence over rally's `/` fallback, and are not in the document:
+rally handles JSON only. Serve other routes next to the API on a mux of your own; they are not in the document:
 
 ```go
+mux := http.NewServeMux()
 mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 })
+mux.Handle("/", api)
 ```
 
-Their handlers can call `api.WriteError` to keep their errors in the same format.
+Their handlers can call `rally.WriteError` to keep their errors in the same format.
 
 ### Several APIs or a mount prefix
 
-One mux holds one API: give each API its own mux, and mount it under a parent mux. Put the prefix in `Config.Servers` so that the document's paths resolve, and turn the reference page off: it reads the document at `OpenAPIPath` as written, without the prefix.
+Mount each API under its prefix, and put the prefix in `Config.Servers` so that the document's paths resolve:
 
 ```go
-cfg := rally.DefaultConfig("Admin API", "1.0.0")
-cfg.Servers = []*rally.Server{{URL: "/admin"}}
-cfg.DocsPath = "" // the document stays at /admin/openapi.json
+admin := rally.New(rally.Config{Title: "Admin API", Version: "1.0.0", Servers: []string{"/admin"}})
 
-admin := http.NewServeMux()
-rally.New(admin, cfg)
-
-root := http.NewServeMux()
-root.Handle("/admin/", http.StripPrefix("/admin", admin))
+mux := http.NewServeMux()
+mux.Handle("/admin/", http.StripPrefix("/admin", admin)) // the document is at /admin/openapi.json
 ```
+
+The reference page reads the document at `/openapi.json`, from the root of the site: under a prefix, it does not find it.
 
 ### Query strings in middlewares
 
@@ -333,11 +369,13 @@ rally serves JSON APIs, and it checks and documents every value a handler reads 
 
 ### Done another way
 
-- **Files.** The storage should carry the bytes, not the API. An operation returns a signed upload or download URL from your storage, or redirects to it with a `302` and a `Location` header: the [Valet Key pattern](https://learn.microsoft.com/azure/architecture/patterns/valet-key). For the redirect, set `DefaultStatus: http.StatusFound` on the operation and return the URL in a header:
+- **Files.** The storage should carry the bytes, not the API. A route returns a signed upload or download URL from your storage, or redirects to it with a `302` and a `Location` header: the [Valet Key pattern](https://learn.microsoft.com/azure/architecture/patterns/valet-key). For the redirect, return the URL in a header and set the status with `Status`:
   ```go
-  type GetAttachmentOutput struct {
+  type Redirect struct {
   	Location string `header:"Location"` // the signed URL
   }
+
+  api.Route("GET", "/attachments/{id}", getAttachment).Status(http.StatusFound)
   ```
 - **Free-form JSON: `any`, `map[string]any`, `json.RawMessage`.** rally cannot check or document a value whose shape it cannot see. Use a struct, or a bounded map such as ``map[string]string `maxProperties:"20"` ``.
 - **Custom `MarshalJSON`.** rally cannot see what it writes either. Use `MarshalText` for values written as strings, such as an amount `"12.50"`.
@@ -346,13 +384,15 @@ rally serves JSON APIs, and it checks and documents every value a handler reads 
 - **`nullable`.** It was removed from OpenAPI in 3.1. Use a pointer without `omitempty`.
 - **`const`.** Use an `enum` with one value.
 - **`readOnly`, `writeOnly`.** They only document, while a separate type is enforced. Use [one type per direction](#one-type-per-direction).
-- **Authentication, CORS, rate limiting, compression, logging.** `net/http` middlewares already do this: see [Middlewares and groups](#middlewares-and-groups), and the [CORS](#cors) recipe.
+- **Authentication other than bearer tokens, CORS, rate limiting, compression, logging.** `net/http` middlewares already do this: see [Middlewares and groups](#middlewares-and-groups), and the [CORS](#cors) recipe.
 
 ### Left out
 
 - **Forms, XML, CSV and other non-JSON bodies.** rally reads and writes JSON only: one format to check and document.
 - **`[]byte`, arrays, maps with non-string keys, interfaces other than `any`.** The first three have no exact JSON form, and rally cannot see what an interface holds.
 - **`*http.Request` in handlers.** Everything a handler reads is declared and checked.
+- **Optional request bodies.** A route with body fields requires a body. Make the fields optional instead (`omitempty`), or add a second route.
+- **Undocumented routes.** Every route of an API is in its document. Serve other routes next to the API: see [Routes outside the API](#routes-outside-the-api).
 - **Error formats other than RFC 9457 problem details.** Every error has the same standard format.
 - **YAML.** The document is JSON, and JSON is valid YAML.
 - **OpenAPI 3.0 and 3.1.** rally produces OpenAPI 3.2 only.
