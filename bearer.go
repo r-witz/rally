@@ -25,11 +25,6 @@ type userKey struct{}
 
 type authenticator interface{ userType() reflect.Type }
 
-func isAuthenticator(h http.Handler) bool {
-	_, ok := h.(authenticator)
-	return ok
-}
-
 type bearer[U any] struct {
 	next  http.Handler
 	check func(context.Context, string) (U, error)
@@ -38,10 +33,8 @@ type bearer[U any] struct {
 func (b *bearer[U]) userType() reflect.Type { return reflect.TypeFor[U]() }
 
 var (
-	errMissingToken = &problem{Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized),
-		Detail: "missing bearer token", header: http.Header{"Www-Authenticate": {"Bearer"}}}
-	errInvalidToken = &problem{Status: http.StatusUnauthorized, Title: http.StatusText(http.StatusUnauthorized),
-		Detail: "invalid bearer token", header: http.Header{"Www-Authenticate": {`Bearer error="invalid_token"`}}}
+	errMissingToken = &problem{Status: 401, Title: "Unauthorized", Detail: "missing bearer token", header: http.Header{"Www-Authenticate": {"Bearer"}}}
+	errInvalidToken = &problem{Status: 401, Title: "Unauthorized", Detail: "invalid bearer token", header: http.Header{"Www-Authenticate": {`Bearer error="invalid_token"`}}}
 )
 
 func (b *bearer[U]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
