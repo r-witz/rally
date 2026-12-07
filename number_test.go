@@ -6,12 +6,12 @@ import (
 )
 
 func TestNumberTextGrammar(t *testing.T) {
-	for s, want := range map[string][2]bool{
-		"1": {true, true}, "-0": {true, true}, "1.5": {false, true}, "1e+5": {false, true}, "1E-5": {false, true},
-		"1.": {false, false}, "1e": {false, false}, "1e+": {false, false}, "": {false, false}, "-": {false, false}, "01": {false, false}, " 1": {false, false},
+	for s, want := range map[string]bool{
+		"1": true, "-0": true, "1.5": true, "1e+5": true, "1E-5": true,
+		"1.": false, "1e": false, "1e+": false, "": false, "-": false, "01": false, " 1": false,
 	} {
-		if _, ok := parseDecimal(s); ok != want[1] {
-			t.Errorf("parseDecimal(%q) = %v, want %v", s, ok, want[1])
+		if _, ok := parseDecimal(s); ok != want {
+			t.Errorf("parseDecimal(%q) = %v, want %v", s, ok, want)
 		}
 	}
 	if !queryKeyIs("%61b", "ab") || !queryKeyIs("%4a", "J") || queryKeyIs("%4", "J") || splitCSV("") != nil {

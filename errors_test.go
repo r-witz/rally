@@ -38,11 +38,11 @@ func TestErrors(t *testing.T) {
 		})
 	}
 	secured := api.Group().Use(auth).Errors(errMissing)
-	secured.Route(http.MethodGet, "/missing", getMissing).Errors(errNotFound)
-	secured.Route(http.MethodGet, "/plain", getPlain).Errors(errNotFound)
-	secured.Route(http.MethodGet, "/internal", getInternal)
-	secured.Route(http.MethodGet, "/undeclared", getUndeclared)
-	secured.Route(http.MethodGet, "/rally", getRally)
+	secured.Route(http.MethodGet, "/missing", returns(struct{}{}, fmt.Errorf("thing 3: db password is hunter2: %w", errNotFound))).Errors(errNotFound)
+	secured.Route(http.MethodGet, "/plain", returns(struct{}{}, errNotFound)).Errors(errNotFound)
+	secured.Route(http.MethodGet, "/internal", returns(struct{}{}, errors.New("db password is hunter2")))
+	secured.Route(http.MethodGet, "/undeclared", returns(struct{}{}, errNotFound))
+	secured.Route(http.MethodGet, "/rally", returns(struct{}{}, Error(400, "bad")))
 	for _, c := range []struct {
 		target, token string
 		status        int
@@ -70,8 +70,8 @@ func TestErrors(t *testing.T) {
 func TestPanics(t *testing.T) {
 	logs := captureLogs(t)
 	api := newAPI()
-	api.Group().Route(http.MethodGet, "/handler", getHandler)
-	api.Group().Route(http.MethodGet, "/abort", getAbort)
+	api.Group().Route(http.MethodGet, "/handler", func(context.Context, struct{}) (struct{}, error) { panic("secret state") })
+	api.Group().Route(http.MethodGet, "/abort", func(context.Context, struct{}) (struct{}, error) { panic(http.ErrAbortHandler) })
 
 	if w := do(api, "GET", "/handler", ""); w.Code != 500 || w.Body.String() != internalError {
 		t.Errorf("panic: %d %s", w.Code, w.Body.String())
@@ -104,34 +104,6 @@ func TestErrorDetailText(t *testing.T) {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	}
-}
-
-func getMissing(ctx context.Context, in struct{}) (struct{}, error) {
-	return struct{}{}, fmt.Errorf("thing 3: db password is hunter2: %w", errNotFound)
-}
-
-func getPlain(ctx context.Context, in struct{}) (struct{}, error) {
-	return struct{}{}, errNotFound
-}
-
-func getInternal(ctx context.Context, in struct{}) (struct{}, error) {
-	return struct{}{}, errors.New("db password is hunter2")
-}
-
-func getUndeclared(ctx context.Context, in struct{}) (struct{}, error) {
-	return struct{}{}, errNotFound
-}
-
-func getRally(ctx context.Context, in struct{}) (struct{}, error) {
-	return struct{}{}, Error(400, "bad")
-}
-
-func getHandler(ctx context.Context, in struct{}) (struct{}, error) {
-	panic("secret state")
-}
-
-func getAbort(ctx context.Context, in struct{}) (struct{}, error) {
-	panic(http.ErrAbortHandler)
 }
 
 var errNotFound = Error(404, "noSuchThing")

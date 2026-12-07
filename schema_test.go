@@ -88,35 +88,42 @@ func TestOneDirectionPerType(t *testing.T) {
 		return ""
 	}
 	request := func(api *API, path string) {
-		api.Group().Route(http.MethodPost, path, postSignup)
+		api.Group().Route(http.MethodPost, path, handle[signup, struct{}])
 	}
 	response := func(api *API, path string) {
-		api.Group().Route(http.MethodPost, path, postUsers)
+		api.Group().Route(http.MethodPost, path, handle[struct{}, userList])
 	}
 	for name, c := range map[string]struct {
 		register func(api *API)
 		want     string
 	}{
 		"same body": {func(api *API) {
-			api.Group().Route(http.MethodPut, "/users", putUsers)
+			api.Group().Route(http.MethodPut, "/users", handle[user, user])
 		}, "rally.user is used in the request body of PUT /users and in the response body of PUT /users: requests and responses need their own types"},
 		"nested type": {func(api *API) {
 			request(api, "/signup")
 			response(api, "/list")
 		}, "rally.address is used in the request body of POST /signup and in the response body of POST /list"},
 		"struct field of an embedded struct": {func(api *API) {
-			api.Group().Route(http.MethodPost, "/a", postA)
+			api.Group().Route(http.MethodPost, "/a", handle[struct{ shared }, struct {
+				ID int `json:"id"`
+				shared
+			}])
 		}, "rally.address is used in the request body of POST /a and in the response body of POST /a"},
 		"self reference": {func(api *API) {
-			api.Group().Route(http.MethodPost, "/a", postA2)
-			api.Group().Route(http.MethodGet, "/b", getB2)
+			api.Group().Route(http.MethodPost, "/a", handle[node, struct{}])
+			api.Group().Route(http.MethodGet, "/b", handle[struct{}, struct {
+				Nodes []node `json:"nodes"`
+			}])
 		}, "rally.node is used in the request body of POST /a and in the response body of GET /b"},
 		"groups": {func(api *API) {
 			request(api, "/signup")
-			api.Group().Route(http.MethodPost, "/list", postList)
+			api.Group().Route(http.MethodPost, "/list", handle[struct{}, struct {
+				Users []user `json:"users"`
+			}])
 		}, "rally.address is used in the request body of POST /signup and in the response body of POST /list"},
 		"default in a response": {func(api *API) {
-			api.Group().Route(http.MethodGet, "/x", getX7)
+			api.Group().Route(http.MethodGet, "/x", handle[struct{}, withDefault])
 		}, "the default of rally.withDefault.Lang has no effect: rally.withDefault is only used in responses"},
 	} {
 		if got := panicOf(c.register); !strings.Contains(got, c.want) {
@@ -125,7 +132,9 @@ func TestOneDirectionPerType(t *testing.T) {
 	}
 	got := panicOf(func(api *API) {
 		_ = panicOf(func(*API) {
-			api.Group().Route(http.MethodPost, "/bad", postBad)
+			api.Group().Route(http.MethodPost, "/bad", handle[signup, struct {
+				Users []user `json:"users" maxItems:"1"`
+			}])
 		})
 		response(api, "/list")
 	})
@@ -136,52 +145,6 @@ func TestOneDirectionPerType(t *testing.T) {
 
 func postPets(ctx context.Context, in petInput) (pet, error) {
 	return pet{ID: "1", petFields: in.petFields}, nil
-}
-
-func putUsers(ctx context.Context, in user) (user, error) {
-	return user{}, nil
-}
-
-func postA(ctx context.Context, in struct{ shared }) (struct {
-	ID int `json:"id"`
-	shared
-}, error) {
-	return struct {
-		ID int `json:"id"`
-		shared
-	}{}, nil
-}
-
-func postA2(ctx context.Context, in node) (struct{}, error) {
-	return struct{}{}, nil
-}
-
-func getB2(ctx context.Context, in struct{}) (struct {
-	Nodes []node `json:"nodes"`
-}, error) {
-	return struct {
-		Nodes []node `json:"nodes"`
-	}{}, nil
-}
-
-func postList(ctx context.Context, in struct{}) (struct {
-	Users []user `json:"users"`
-}, error) {
-	return struct {
-		Users []user `json:"users"`
-	}{}, nil
-}
-
-func getX7(ctx context.Context, in struct{}) (withDefault, error) {
-	return withDefault{}, nil
-}
-
-func postBad(ctx context.Context, in signup) (struct {
-	Users []user `json:"users" maxItems:"1"`
-}, error) {
-	return struct {
-		Users []user `json:"users" maxItems:"1"`
-	}{}, nil
 }
 
 type petInput struct {
@@ -241,10 +204,6 @@ type address struct {
 	City string `json:"city"`
 }
 
-func postSignup(context.Context, signup) (struct{}, error) { return struct{}{}, nil }
-
 type userList struct {
 	Users []user `json:"users"`
 }
-
-func postUsers(context.Context, struct{}) (userList, error) { return userList{}, nil }
