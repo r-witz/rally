@@ -17,10 +17,10 @@ func TestUnsignedRules(t *testing.T) {
 	}
 	for in, want := range map[string][]string{
 		`{"u":3,"v":0}`:   nil,
-		`{"u":2,"v":0}`:   {"body/u: minimum: expected number >= 2.5", "body/u: enum: expected value to be one of \"3, 4, 8\""},
-		`{"u":9,"v":0}`:   {"body/u: exclusiveMaximum: expected number < 9", "body/u: enum: expected value to be one of \"3, 4, 8\""},
-		`{"u":3.5,"v":0}`: {"body/u: type: expected integer"},
-		`{"u":5,"v":0}`:   {"body/u: enum: expected value to be one of \"3, 4, 8\""},
+		`{"u":2,"v":0}`:   {"body/u: minimum 2.5", "body/u: enum [3,4,8]"},
+		`{"u":9,"v":0}`:   {"body/u: exclusiveMaximum 9", "body/u: enum [3,4,8]"},
+		`{"u":3.5,"v":0}`: {"body/u: type integer"},
+		`{"u":5,"v":0}`:   {"body/u: enum [3,4,8]"},
 	} {
 		_, errs, err := ourDecode[s](t, in)
 		if err != nil || !slices.Equal(describe(errs), want) {
@@ -59,7 +59,7 @@ func TestIntegerExclusiveAndSteps(t *testing.T) {
 	}
 	for in, want := range map[string][]string{
 		`{"a":9223372036854775807,"b":-128,"c":0,"d":10,"e":0}`: nil,
-		`{"a":9223372036854775806,"b":1,"c":1,"d":11,"e":1}`:    {"body/a: exclusiveMinimum: expected number > 9223372036854775806", "body/c: multipleOf: expected number to be a multiple of 1e20", "body/d: exclusiveMaximum: expected number < 10.5", "body/e: multipleOf: expected number to be a multiple of 0.0000000000000000000000000000001234567890123456789"},
+		`{"a":9223372036854775806,"b":1,"c":1,"d":11,"e":1}`:    {"body/a: exclusiveMinimum 9223372036854775806", "body/c: multipleOf 1e20", "body/d: exclusiveMaximum 10.5", "body/e: multipleOf 0.0000000000000000000000000000001234567890123456789"},
 	} {
 		_, errs, err := ourDecode[s](t, in)
 		if err != nil || !slices.Equal(describe(errs), want) {
@@ -77,20 +77,19 @@ func TestRules(t *testing.T) {
 		Flags  []bool    `json:"flags,omitempty" uniqueItems:"true" maxItems:"9"`
 		Ratios []float64 `json:"ratios,omitempty" uniqueItems:"true"`
 	}
-	const unique = "expected array items to be unique"
 	for in, want := range map[string]string{
 		`{"below":9.5,"level":2,"code":"ab","ints":[1,2,3],"flags":[true,false],"ratios":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]}`: "",
-		`{"below":10}`:          `body/below: maximum: expected number <= 9.5; body/below: enum: expected value to be one of "2.5, 9.5"`,
-		`{"level":3}`:           `body/level: enum: expected value to be one of "1, 2"`,
-		`{"code":"abc"}`:        "body/code: maxLength: expected length <= 2",
-		`{"code":"A"}`:          "body/code: pattern: expected string to match pattern ^[a-z]*$",
-		`{"ints":[1]}`:          "body/ints: minItems: expected array length >= 2",
-		`{"ints":[1,2,3,4]}`:    "body/ints: maxItems: expected array length <= 3",
-		`{"ints":[1,2,1]}`:      "body/ints: uniqueItems: " + unique,
-		`{"flags":[true,true]}`: "body/flags: uniqueItems: " + unique,
-		`{"ratios":[0.5,0.5]}`:  "body/ratios: uniqueItems: " + unique,
-		`{"ratios":[0.1,0.10000000000000000001]}`:                 "body/ratios: uniqueItems: " + unique,
-		`{"ratios":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,0]}`: "body/ratios: uniqueItems: " + unique,
+		`{"below":10}`:          `body/below: maximum 9.5; body/below: enum [2.5,9.5]`,
+		`{"level":3}`:           `body/level: enum [1,2]`,
+		`{"code":"abc"}`:        "body/code: maxLength 2",
+		`{"code":"A"}`:          "body/code: pattern ^[a-z]*$",
+		`{"ints":[1]}`:          "body/ints: minItems 2",
+		`{"ints":[1,2,3,4]}`:    "body/ints: maxItems 3",
+		`{"ints":[1,2,1]}`:      "body/ints: uniqueItems",
+		`{"flags":[true,true]}`: "body/flags: uniqueItems",
+		`{"ratios":[0.5,0.5]}`:  "body/ratios: uniqueItems",
+		`{"ratios":[0.1,0.10000000000000000001]}`:                 "body/ratios: uniqueItems",
+		`{"ratios":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,0]}`: "body/ratios: uniqueItems",
 	} {
 		_, errs, err := ourDecode[rules](t, in)
 		if got := strings.Join(describe(errs), "; "); err != nil || got != want {
@@ -144,7 +143,7 @@ func TestPatternSkippedAfterLength(t *testing.T) {
 		S string `json:"s" maxLength:"3" pattern:"^b"`
 	}
 	_, errs, _ := ourDecode[s](t, `{"s":"aaaa"}`)
-	if want := []string{"body/s: maxLength: expected length <= 3"}; !slices.Equal(describe(errs), want) {
+	if want := []string{"body/s: maxLength 3"}; !slices.Equal(describe(errs), want) {
 		t.Errorf("got %q, want %q", describe(errs), want)
 	}
 }
@@ -159,10 +158,10 @@ func TestExclusiveBoundsAndMultipleOf(t *testing.T) {
 	for in, want := range map[string][]string{
 		`{"i":2,"u":1,"f":0.2,"m":{"a":1}}`:                      nil,
 		`{"i":8,"u":255,"f":0.9,"m":{"a":1,"b":2}}`:              nil,
-		`{"i":1,"u":0,"f":0.1,"m":{}}`:                           {"body/i: exclusiveMinimum: expected number > 1.5", "body/i: multipleOf: expected number to be a multiple of 2", "body/u: exclusiveMinimum: expected number > 0", "body/f: exclusiveMinimum: expected number > 0.1", "body/m: minProperties: expected object to have >= 1 properties"},
-		`{"i":10,"u":1,"f":1,"m":{"a":1,"b":2,"c":3}}`:           {"body/i: exclusiveMaximum: expected number < 10", "body/f: exclusiveMaximum: expected number < 1", "body/m: maxProperties: expected object to have <= 2 properties"},
-		`{"i":3,"u":1,"f":0.25,"m":{"a":1}}`:                     {"body/i: multipleOf: expected number to be a multiple of 2", "body/f: multipleOf: expected number to be a multiple of 0.1"},
-		`{"i":2,"u":1,"f":0.1000000000000000000001,"m":{"a":1}}`: {"body/f: multipleOf: expected number to be a multiple of 0.1"},
+		`{"i":1,"u":0,"f":0.1,"m":{}}`:                           {"body/i: exclusiveMinimum 1.5", "body/i: multipleOf 2", "body/u: exclusiveMinimum 0", "body/f: exclusiveMinimum 0.1", "body/m: minProperties 1"},
+		`{"i":10,"u":1,"f":1,"m":{"a":1,"b":2,"c":3}}`:           {"body/i: exclusiveMaximum 10", "body/f: exclusiveMaximum 1", "body/m: maxProperties 2"},
+		`{"i":3,"u":1,"f":0.25,"m":{"a":1}}`:                     {"body/i: multipleOf 2", "body/f: multipleOf 0.1"},
+		`{"i":2,"u":1,"f":0.1000000000000000000001,"m":{"a":1}}`: {"body/f: multipleOf 0.1"},
 	} {
 		_, errs, err := ourDecode[s](t, in)
 		if err != nil || !slices.Equal(describe(errs), want) {

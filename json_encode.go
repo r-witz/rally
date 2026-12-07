@@ -52,6 +52,9 @@ func (e *encodeState) enter() {
 var structEncs = map[reflect.Type]*structEnc{}
 
 func compileEncoder(t reflect.Type) encFunc {
+	if t == rawJSONType {
+		return func(e *encodeState, v reflect.Value) { e.buf = append(e.buf, v.String()...) }
+	}
 	switch kindOf(t) {
 	case kindText:
 		return textEncoder(t)

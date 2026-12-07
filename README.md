@@ -70,12 +70,12 @@ $ curl --json '{"title": "", "tags": ["home", "home"], "priority": "urgent", "co
 {
   "title": "Unprocessable Entity",
   "status": 422,
-  "detail": "validation failed",
+  "code": "validationFailed",
   "errors": [
-    {"detail": "expected length >= 1", "code": "minLength", "in": "body", "pointer": "/title"},
-    {"detail": "expected array items to be unique", "code": "uniqueItems", "in": "body", "pointer": "/tags"},
-    {"detail": "expected value to be one of \"low, normal, high\"", "code": "enum", "in": "body", "pointer": "/priority"},
-    {"detail": "unexpected property", "code": "additionalProperties", "in": "body", "pointer": "/color"}
+    {"code": "minLength", "expected": 1, "in": "body", "pointer": "/title"},
+    {"code": "uniqueItems", "in": "body", "pointer": "/tags"},
+    {"code": "enum", "expected": ["low", "normal", "high"], "in": "body", "pointer": "/priority"},
+    {"code": "additionalProperties", "in": "body", "pointer": "/color"}
   ]
 }
 ```
@@ -131,7 +131,7 @@ The logo is the name drawn as a stage route, from the start (the ring) to the ca
 
 ## Credits
 
-The programming model, struct tags and error messages follow [Huma](https://github.com/danielgtaylor/huma) (MIT License, Copyright 2020 Daniel G. Taylor). The `/docs` page uses [Scalar](https://github.com/scalar/scalar) (MIT License), loaded from jsDelivr.
+The programming model and struct tags follow [Huma](https://github.com/danielgtaylor/huma) (MIT License, Copyright 2020 Daniel G. Taylor). The `/docs` page uses [Scalar](https://github.com/scalar/scalar) (MIT License), loaded from jsDelivr.
 
 ## License
 

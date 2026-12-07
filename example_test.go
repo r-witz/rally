@@ -30,7 +30,7 @@ type CreatedNote struct {
 	Note
 }
 
-var ErrNoteNotFound = rally.Error(404, "no such note")
+var ErrNoteNotFound = rally.Error(404, "noteNotFound")
 
 type Notes struct {
 	mu    sync.Mutex
@@ -83,12 +83,12 @@ func Example() {
 	call(api, "GET", "/notes/2", "")
 	// Output:
 	// 201 /notes/1 {"id":1,"title":"Groceries","priority":"normal"}
-	// 422  {"title":"Unprocessable Entity","status":422,"detail":"validation failed","errors":[{"detail":"expected length >= 1","code":"minLength","in":"body","pointer":"/title"},{"detail":"unexpected property","code":"additionalProperties","in":"body","pointer":"/color"}]}
+	// 422  {"title":"Unprocessable Entity","status":422,"code":"validationFailed","errors":[{"code":"minLength","expected":1,"in":"body","pointer":"/title"},{"code":"additionalProperties","in":"body","pointer":"/color"}]}
 	// 200  {"id":1,"title":"Groceries","priority":"normal"}
-	// 404  {"title":"Not Found","status":404,"detail":"no such note"}
+	// 404  {"title":"Not Found","status":404,"code":"noteNotFound"}
 }
 
-var ErrReadOnly = rally.Error(503, "the API is read-only for maintenance")
+var ErrReadOnly = rally.Error(503, "readOnly")
 
 type Stats struct {
 	Notes int `json:"notes"`
@@ -119,5 +119,5 @@ func ExampleGroup_Use() {
 	call(api, "DELETE", "/admin/stats", "")
 	// Output:
 	// 200  {"notes":42}
-	// 503  {"title":"Service Unavailable","status":503,"detail":"the API is read-only for maintenance"}
+	// 503  {"title":"Service Unavailable","status":503,"code":"readOnly"}
 }

@@ -128,11 +128,11 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 
 | # | Behaviour | Reference | Class | Test | Status |
 |---|---|---|---|---|---|
-| 9.1 | Every error is `application/problem+json`; `status` equals the HTTP status; without `type` (about:blank), `title` is the status phrase. | RFC 9457 §3.1, §4.2.1 | R | `TestProtocol` | ✅ |
-| 9.2 | The `errors` extension lists each problem with `detail`, `code` (the JSON Schema keyword, or `additionalProperties`, `duplicate`, `format`, `syntax`), `in`, and `pointer` (RFC 6901) or `parameter`. | RFC 9457 §3.2 (extensions); §3 example uses `errors` with `pointer` | S | `TestProtocol` | ✅ |
+| 9.1 | Every error is `application/problem+json`; `status` equals the HTTP status; without `type` (about:blank), `title` is the status phrase; `code` is a constant camelCase code. | RFC 9457 §3.1, §4.2.1 | R | `TestProtocol` | ✅ |
+| 9.2 | The `errors` extension lists each problem with `code` (the JSON Schema keyword, or `additionalProperties`, `duplicate`, `format`, `syntax`), `expected` (the value of that keyword in the document, when it has one), `in`, and `pointer` (RFC 6901) or `parameter`. | RFC 9457 §3.2 (extensions); §3 example uses `errors` with `pointer` | S | `TestProtocol` | ✅ |
 | 9.3 | `pointer` is a plain RFC 6901 pointer (`/age`), not the URI fragment form of the RFC 9457 example (`#/age`): the member is already about the body. | RFC 6901 §5; RFC 9457 §3 (non-normative example) | S | `TestProtocol` | ✅ |
 | 9.4 | Rejected values are never echoed. | — | P | `TestProtocol`, `TestNoEcho` | ✅ |
-| 9.5 | A handler or middleware error sends only the constant message given to `rally.Error`, never text built at run time or the text of errors wrapping it; other errors get a generic 500. | RFC 9457 §3.1.4, §5 | P | `TestErrors` | ✅ |
+| 9.5 | A handler or middleware error sends only the constant code given to `rally.Error`, never text built at run time or the text of errors wrapping it; other errors get a generic 500. | RFC 9457 §3.1.4, §5 | P | `TestErrors` | ✅ |
 
 ## 10. OpenAPI document
 

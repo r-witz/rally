@@ -252,16 +252,17 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 	}
 	p.setStatus(route, doc, status)
 	r := &Route{opInfo: info, core: c, plan: p, doc: doc, entry: e, messages: map[int][]string{}}
-	rallyErrors := []int{http.StatusBadRequest}
+	rallyErrors := []*problem{errParamsInvalid, errTooManyParams}
+	if p.hasBody {
+		rallyErrors = append(rallyErrors, errMalformedJSON, errBodyRequired, errBodyUnreadable)
+	}
 	if p.hasOut {
-		rallyErrors = append(rallyErrors, http.StatusNotAcceptable)
+		rallyErrors = append(rallyErrors, errNotAcceptable)
 	}
 	if p.hasBody {
-		rallyErrors = append(rallyErrors, http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity)
+		rallyErrors = append(rallyErrors, errBodyTooLarge, errUnsupportedMediaType, errBodyInvalid)
 	}
-	for _, code := range append(rallyErrors, http.StatusInternalServerError) {
-		r.documentError(code)
-	}
+	r.addErrors(append(rallyErrors, errUnexpected))
 	r.addErrors(declared)
 
 	docPath := strings.ReplaceAll(strings.ReplaceAll(path, "...}", "}"), "{$}", "")
@@ -291,7 +292,9 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 
 func (r *Route) addErrors(ps []*problem) {
 	for _, p := range ps {
-		r.messages[p.Status] = append(r.messages[p.Status], p.Detail)
+		if !slices.Contains(r.messages[p.Status], p.Code) {
+			r.messages[p.Status] = append(r.messages[p.Status], p.Code)
+		}
 		r.documentError(p.Status)
 	}
 }
@@ -302,7 +305,7 @@ func (r *Route) documentError(code int) {
 	}
 	desc := http.StatusText(code)
 	if msgs := r.messages[code]; len(msgs) > 0 {
-		desc += ": " + strings.Join(msgs, "; ")
+		desc += ": " + strings.Join(msgs, ", ")
 	}
 	r.doc.Responses[strconv.Itoa(code)] = &response{Description: desc, Content: map[string]*mediaType{
 		"application/problem+json": {Schema: r.core.registry.problemSchema()},

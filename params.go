@@ -35,7 +35,6 @@ type paramBinder struct {
 	key      string
 	index    []int
 	required bool
-	missing  string
 	def      string
 	hasDef   bool
 	one      func(d *decodeState, s string, v reflect.Value)
@@ -70,7 +69,6 @@ func newParamBinder(reg *registry, info *opInfo, f reflect.StructField, index []
 		name:     name,
 		index:    index,
 		required: in == inPath || f.Tag.Get("required") == "true",
-		missing:  "required " + inNames[in] + " parameter is missing",
 	}
 	if in == inHeader {
 		b.key = checkHeaderName(name, where)
@@ -121,7 +119,7 @@ func (b *paramBinder) staticValue(t reflect.Type, where, name, s string) json.Ra
 		b.one(d, s, v)
 	}
 	if len(d.errs) > 0 {
-		panic(fmt.Errorf("rally: invalid %s %q for %s: %s", name, s, where, d.errs[0].Detail))
+		panic(fmt.Errorf("rally: invalid %s %q for %s: %v", name, s, where, &d.errs[0]))
 	}
 	return json.RawMessage(jsonValue(where, t, name, s))
 }
@@ -154,7 +152,7 @@ func (p *plan) bindParams(d *decodeState, r *http.Request, in reflect.Value) {
 		case inHeader:
 			v := r.Header[b.key]
 			if len(v) > 1 {
-				d.addErr("duplicate", "repeated header")
+				d.addErr("duplicate", "")
 				continue
 			}
 			if present = len(v) == 1; present {
@@ -163,7 +161,7 @@ func (p *plan) bindParams(d *decodeState, r *http.Request, in reflect.Value) {
 		case inCookie:
 			v := r.Header["Cookie"]
 			if len(v) > 1 {
-				d.addErr("duplicate", "repeated Cookie header")
+				d.addErr("duplicate", "")
 				continue
 			}
 			n := 0
@@ -171,18 +169,18 @@ func (p *plan) bindParams(d *decodeState, r *http.Request, in reflect.Value) {
 				s, n = findCookie(v[0], b.name)
 			}
 			if n > 1 {
-				d.addErr("duplicate", "cookie sent more than once")
+				d.addErr("duplicate", "")
 				continue
 			}
 			if present = n == 1; present && !validCookieValue(s) {
-				d.addErr("syntax", "invalid cookie value")
+				d.addErr("syntax", "")
 				continue
 			}
 		}
 		if !present {
 			if !b.hasDef {
 				if b.required {
-					d.addErr("required", b.missing)
+					d.addErr("required", "")
 				}
 				continue
 			}
@@ -221,7 +219,7 @@ func (p *plan) parseQuery(d *decodeState, raw string) []queryValue {
 		if i < 0 {
 			if name, ok := unescapeQuery(d, k); ok {
 				d.param = name
-				d.addErr("additionalProperties", "unknown query parameter")
+				d.addErr("additionalProperties", "")
 			}
 			continue
 		}
@@ -232,7 +230,7 @@ func (p *plan) parseQuery(d *decodeState, raw string) []queryValue {
 			values[i].ok = true
 			values[i].items = append(values[i].items, s)
 		case values[i].ok:
-			d.addErr("duplicate", "repeated query parameter")
+			d.addErr("duplicate", "")
 		default:
 			values[i] = queryValue{s: s, ok: true}
 		}
@@ -253,10 +251,10 @@ func unescapeQuery(d *decodeState, s string) (string, bool) {
 	u, err := url.QueryUnescape(s)
 	switch {
 	case err != nil:
-		d.addErr("syntax", "invalid percent-encoding in query string")
+		d.addErr("syntax", "")
 		return "", false
 	case !utf8.ValidString(u):
-		d.addErr("syntax", "invalid UTF-8 in query string")
+		d.addErr("syntax", "")
 		return "", false
 	}
 	return u, true
@@ -364,7 +362,7 @@ func paramSetter(where string, t reflect.Type, r *rules) func(d *decodeState, s 
 	case kindBool:
 		return func(d *decodeState, s string, v reflect.Value) {
 			if s != "true" && s != "false" {
-				d.addErr("type", "invalid boolean")
+				d.addErr("type", `"boolean"`)
 				return
 			}
 			v.SetBool(s == "true")
@@ -377,7 +375,7 @@ func paramSetter(where string, t reflect.Type, r *rules) func(d *decodeState, s 
 		f := &floatSetter{bits: t.Bits(), rules: numberRules(r)}
 		return func(d *decodeState, s string, v reflect.Value) {
 			if _, ok := parseDecimal(s); !ok || !f.set(d, []byte(s), v) {
-				d.addErr("type", "invalid float")
+				d.addErr("type", `"number"`)
 			}
 		}
 	default:
@@ -392,7 +390,7 @@ func intParamSetter[T int64 | uint64](n *intSetter[T]) func(d *decodeState, s st
 		if _, ok := parseDecimal(s); ok {
 			n.set(d, []byte(s), !strings.ContainsAny(s, ".eE"), v)
 		} else {
-			d.addErr("type", "invalid integer")
+			d.addErr("type", `"integer"`)
 		}
 	}
 }
@@ -416,7 +414,7 @@ func sliceParamSetter(r *rules, elem func(*decodeState, string, reflect.Value)) 
 			elem(d, s, v.Index(i))
 		}
 		if tooMany {
-			d.addErr("maxItems", r.msgMaxItems)
+			d.addErr("maxItems", r.expMaxItems)
 		}
 		if r != nil {
 			r.checkArray(d, v)

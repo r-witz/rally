@@ -20,7 +20,7 @@ func TestOpenAPIDocumentation(t *testing.T) {
 		return struct {
 			L []string `json:"l"`
 		}{}, nil
-	}).Errors(Error(404, "no a"))
+	}).Errors(Error(404, "noA"))
 	op := docOf(api).Paths["/a/{x}/{y}"]["get"]
 	if len(op.Parameters) != 2 || op.Parameters[1].Name != "y" || op.Parameters[1].In != "path" {
 		t.Errorf("undeclared path parameter not documented: %+v", op.Parameters)

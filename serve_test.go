@@ -170,7 +170,7 @@ func TestNoEcho(t *testing.T) {
 		return struct{}{}, nil
 	})
 	w := do(api, http.MethodPost, "/x?ip=secret1", `{"ip":"secret2","id":"secret3"}`)
-	want := []string{"query.ip: format: invalid value", "body/ip: format: invalid value", "body/id: format: expected string to be a UUID"}
+	want := []string{"query.ip: format", "body/ip: format", "body/id: format uuid"}
 	if w.Code != http.StatusBadRequest || !slices.Equal(problems(w), want) || strings.Contains(w.Body.String(), "secret") {
 		t.Errorf("%d %s", w.Code, w.Body.String())
 	}

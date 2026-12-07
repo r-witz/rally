@@ -1,10 +1,12 @@
 package spec
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +96,10 @@ func TestProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := parseDocument(t, raw)
+	var tree map[string]any
+	if err := decodeNumbers(raw, &tree); err != nil {
+		t.Fatal(err)
+	}
 	bodySchema, err := doc.schema("paths", "/b", "post", "requestBody", "content", "application/json", "schema")
 	if err != nil {
 		t.Fatal(err)
@@ -188,8 +194,8 @@ func TestProtocol(t *testing.T) {
 		if c.row == "9.4" && strings.Contains(w.Body.String(), "secret") {
 			t.Errorf("row 9.4: the rejected value is echoed: %s", w.Body.String())
 		}
-		if c.row == "1.11" && strings.Count(w.Body.String(), `"code"`) != 100 {
-			t.Errorf("row 1.11: %d errors, want 100", strings.Count(w.Body.String(), `"code"`))
+		if c.row == "1.11" && strings.Count(w.Body.String(), `"code":"type"`) != 100 {
+			t.Errorf("row 1.11: %d errors, want 100", strings.Count(w.Body.String(), `"code":"type"`))
 		}
 		if c.row == "6.5" && w.Header().Get("Content-Type") != "application/json" {
 			t.Errorf("row 6.5: Content-Type %q", w.Header().Get("Content-Type"))
@@ -203,10 +209,69 @@ func TestProtocol(t *testing.T) {
 			}
 		}
 		if w.Code >= 400 && c.method != "HEAD" {
-			var p struct{ Status int }
-			if w.Header().Get("Content-Type") != "application/problem+json" || json.Unmarshal(w.Body.Bytes(), &p) != nil || p.Status != w.Code {
-				t.Errorf("row 9.1: %s %s: not a problem with status %d: %v %s", c.method, c.target, w.Code, w.Header(), w.Body.String())
+			var p struct {
+				Title, Code string
+				Status      int
+			}
+			if w.Header().Get("Content-Type") != "application/problem+json" || json.Unmarshal(w.Body.Bytes(), &p) != nil || p.Status != w.Code ||
+				p.Title != http.StatusText(w.Code) || p.Code == "" {
+				t.Errorf("row 9.1: %s %s: not a problem with status %d, its title and a code: %v %s", c.method, c.target, w.Code, w.Header(), w.Body.String())
+			}
+			var items struct {
+				Errors []struct {
+					Code, Pointer, Parameter string
+					Expected                 json.RawMessage
+				}
+			}
+			_ = json.Unmarshal(w.Body.Bytes(), &items)
+			for _, e := range items.Errors {
+				if e.Expected == nil {
+					continue
+				}
+				var got any
+				_ = decodeNumbers(e.Expected, &got)
+				if s := docSchema(tree, c.method, c.target, e.Pointer, e.Parameter); s == nil || !reflect.DeepEqual(s[e.Code], got) {
+					t.Errorf("row 9.2: %s %s: expected %s for %s, the document says %v", c.method, c.target, e.Expected, e.Code, s[e.Code])
+				}
 			}
 		}
 	}
+}
+
+func decodeNumbers(b []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	return d.Decode(v)
+}
+
+func docSchema(tree map[string]any, method, target, pointer, parameter string) map[string]any {
+	path, _, _ := strings.Cut(target, "?")
+	op, _ := tree["paths"].(map[string]any)[path].(map[string]any)[strings.ToLower(method)].(map[string]any)
+	resolve := func(s any) map[string]any {
+		m, _ := s.(map[string]any)
+		if ref, ok := m["$ref"].(string); ok {
+			m, _ = tree["components"].(map[string]any)["schemas"].(map[string]any)[strings.TrimPrefix(ref, "#/components/schemas/")].(map[string]any)
+		}
+		return m
+	}
+	if parameter != "" {
+		for _, p := range op["parameters"].([]any) {
+			if p := p.(map[string]any); p["name"] == parameter {
+				return resolve(p["schema"])
+			}
+		}
+		return nil
+	}
+	s := resolve(op["requestBody"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"])
+	for seg := range strings.SplitSeq(pointer, "/") {
+		switch {
+		case seg == "":
+		case strings.Trim(seg, "0123456789") == "":
+			s = resolve(s["items"])
+		default:
+			props, _ := s["properties"].(map[string]any)
+			s = resolve(props[seg])
+		}
+	}
+	return s
 }

@@ -13,7 +13,7 @@ Everything rally does, feature by feature. The [README](../README.md) has the ov
 An API is an `http.Handler`. `Route` adds a route: a method, a path and a handler.
 
 ```go
-var ErrNoteNotFound = rally.Error(404, "no such note")
+var ErrNoteNotFound = rally.Error(404, "noteNotFound")
 
 type NoteID struct {
 	ID int `path:"id" minimum:"1"`
@@ -167,7 +167,7 @@ A field of struct type cannot be shared this way: give it a type per direction t
 - On a list, the scalar tags (such as `enum`, `pattern` or `minLength`) apply to its items.
 - `uuid.UUID` and `time.Time` are checked by their type and take no string tag.
 - Patterns are compiled at registration and matched in time proportional to the string. Not supported: lookaround, backreferences, named groups, Unicode properties other than a category or a script, repetition counts over 1000, and Go-only syntax such as `(?i)`.
-- Anything else, such as rules across fields, belongs in the handler: return an error made by `rally.Error(422, "...")` (see [Errors](#errors)).
+- Anything else, such as rules across fields, belongs in the handler: return an error made by `rally.Error(422, "endBeforeStart")` (see [Errors](#errors)).
 
 ## Documentation tags
 
@@ -198,7 +198,7 @@ rally: unknown tag "minLenght" on main.NoteInput.Title, did you mean "minLength"
 - **Fields.** Unexported fields with a parameter tag.
 - **Headers and cookies.** Invalid header and cookie names; the `Host` and `Cookie` headers (use `cookie:"name"`); a `Set-Cookie` header that is not a `[]*http.Cookie`.
 - **Types.** Unsupported types, such as interfaces, `[]byte`, arrays, maps with non-string keys, or a type with a custom `MarshalJSON`.
-- **Routes.** A method outside that list (`get`, `PURGE`), a path ending with `/`, two paths that differ only by parameter names, two handlers with the same name, a status out of range, an error not made by `rally.Error`, `Use` or `Errors` on a group that already has routes.
+- **Routes.** A method outside that list (`get`, `PURGE`), a path ending with `/`, two paths that differ only by parameter names, two handlers with the same name, a status out of range, an error code that is not camelCase, an error not made by `rally.Error`, `Use` or `Errors` on a group that already has routes.
 
 ### At request time
 
@@ -231,37 +231,55 @@ Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem (`a
 {
   "title": "Unprocessable Entity",
   "status": 422,
-  "detail": "validation failed",
+  "code": "validationFailed",
   "errors": [
-    {"detail": "expected length >= 3", "code": "minLength", "in": "body", "pointer": "/items/1/name"},
-    {"detail": "expected required property email to be present", "code": "required", "in": "body", "pointer": "/email"}
+    {"code": "minLength", "expected": 3, "in": "body", "pointer": "/items/1/name"},
+    {"code": "required", "in": "body", "pointer": "/email"}
   ]
 }
 ```
 
-Each item of `errors` says what failed and where:
+`title` is the name of the status, and `code` a constant that clients can switch on. Validation failures add `errors`, where each item says what failed and where:
 
 - **`code`** is the JSON Schema keyword that failed, or `additionalProperties` (unknown property or query parameter), `duplicate`, `format` (a value its type rejects) or `syntax`.
+- **`expected`** is the value of that keyword, as the OpenAPI document shows it: `3` for `minLength`, `["low", "high"]` for `enum`, `"integer"` for `type`, `"uuid"` for `format`. It is absent when there is no value to show, as with `required` or `uniqueItems`. With `code` and `expected`, a client can write its own message in the user's language, such as "at least 3 characters".
 - **In the body**, `pointer` locates the problem with a JSON Pointer.
 - **In a parameter**, `in` and `parameter` name it:
   ```json
-  {"detail": "expected number <= 100", "code": "maximum", "in": "query", "parameter": "limit"}
+  {"code": "maximum", "expected": 100, "in": "query", "parameter": "limit"}
   ```
 
 Rejected values are never echoed.
 
 Where errors come from:
 
-- **Handlers** return an error made by `rally.Error(status, msg)`, declared once and listed in the route's `Errors`:
+- **Handlers** return an error made by `rally.Error(status, code)`, declared once and listed in the route's `Errors`:
   ```go
-  var ErrNoteNotFound = rally.Error(404, "no such note")
+  var ErrNoteNotFound = rally.Error(404, "noteNotFound")
 
   api.Route("GET", "/notes/{id}", getNote).Errors(ErrNoteNotFound)
   ```
-  The message is a constant: a string built at run time, such as `"db: " + err.Error()`, does not compile, so no internal text reaches clients. Wrapping the error with `%w` keeps it for `errors.Is` and your logs, and the client still gets `"detail": "no such note"`. Any other error, or one whose status the route does not declare, is logged with `slog` and answered with a generic 500: the document lists every status a client can get.
+  The code is a camelCase constant: a string built at run time, such as `"db: " + err.Error()`, does not compile, so no internal text reaches clients. Wrapping the error with `%w` keeps it for `errors.Is` and your logs, and the client still gets `"code": "noteNotFound"`. Any other error, or one whose status the route does not declare, is logged with `slog` and answered with a generic 500: the document lists every status a client can get.
 - **Middlewares** call `rally.WriteError(w, r, err)`, which behaves the same way. Declare their errors with `Errors` on the API, the group or the route.
 - **Panics** are logged with their stack and answered with a 500.
 - **Unknown routes** get a 404, or a 405 with `Allow`; `OPTIONS` on an existing path gets a 204 with `Allow`.
+
+The codes rally sends itself:
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `validationFailed` | A parameter is invalid (see `errors`). |
+| 400 | `tooManyQueryParameters` | The query has more than 10,000 parameters. |
+| 400 | `malformedJson` | The body is not valid JSON. |
+| 400 | `bodyRequired` | The body is empty. |
+| 400 | `bodyUnreadable` | The body could not be read. |
+| 404 | `notFound` | No route has this path. |
+| 405 | `methodNotAllowed` | The path exists, but not with this method. |
+| 406 | `notAcceptable` | `Accept` excludes `application/json`. |
+| 413 | `bodyTooLarge` | The body is larger than `MaxBody`. |
+| 415 | `unsupportedMediaType` | `Content-Type` is missing or not JSON. |
+| 422 | `validationFailed` | The body is invalid (see `errors`). |
+| 500 | `internalError` | An undeclared error or a panic. |
 
 ## The OpenAPI document
 
@@ -271,7 +289,7 @@ rally serves the document at `/openapi.json`, and a [Scalar](https://github.com/
 - **Configuration.** `Config` gives the title, version, description and servers.
 - **Names.** Named structs become components (`Page[User]` becomes `PageUser`); anonymous bodies are named after their operation (`CreateNoteRequest`).
 - **Schemas.** Request schemas show `required`, rules and defaults as the decoder applies them. Response schemas mark as `required` what is always written. A pointer without `omitempty` is nullable; nil slices and maps are sent as `[]` and `{}`.
-- **Statuses.** Every status a client can get is documented: 400 and 500 on every route; 406 on routes with a response body; 413, 415 and 422 on routes with a request body; the success status and the declared errors, each described by its messages.
+- **Statuses.** Every status a client can get is documented: 400 and 500 on every route; 406 on routes with a response body; 413, 415 and 422 on routes with a request body; the success status and the declared errors, each described by its codes.
 
 Tool tests:
 
