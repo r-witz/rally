@@ -21,7 +21,8 @@
 //
 //	func main() {
 //		api := rally.New(rally.Config{Title: "Greetings", Version: "1.0.0"})
-//		api.Route("GET", "/greetings/{name}", greet)
+//		greetings := api.Group()
+//		greetings.Route("GET", "/greetings/{name}", greet)
 //		http.ListenAndServe(":8888", api)
 //	}
 //

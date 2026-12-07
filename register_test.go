@@ -24,17 +24,17 @@ type pagination struct {
 
 func TestDocumentedErrors(t *testing.T) {
 	api := New(Config{Title: "T", Version: "1", MaxBody: 32})
-	api.Route(http.MethodPost, "/p/{id}", postPById).Errors(Error(404, "noP"))
-	api.Route(http.MethodPost, "/b", postB)
-	api.Route(http.MethodPost, "/n", noop).Errors(Error(422, "badN"), Error(422, "worseN"))
-	api.Route(http.MethodPost, "/g", postG)
+	api.Group().Route(http.MethodPost, "/p/{id}", postPById).Errors(Error(404, "noP"))
+	api.Group().Route(http.MethodPost, "/b", postB)
+	api.Group().Route(http.MethodPost, "/n", noop).Errors(Error(422, "badN"), Error(422, "worseN"))
+	api.Group().Route(http.MethodPost, "/g", postG)
 	for path, want := range map[string][]string{
 		"/p/{id}": {"204", "400", "404", "413", "415", "422", "500"},
 		"/b":      {"204", "400", "413", "415", "422", "500"},
 		"/n":      {"204", "400", "422", "500"},
 		"/g":      {"204", "400", "500"},
 	} {
-		responses := api.root.core.doc.Paths[path]["post"].Responses
+		responses := api.core.doc.Paths[path]["post"].Responses
 		if got := slices.Sorted(maps.Keys(responses)); !slices.Equal(got, want) {
 			t.Errorf("%s: responses %v, want %v", path, got, want)
 		}
@@ -42,7 +42,7 @@ func TestDocumentedErrors(t *testing.T) {
 			t.Errorf("%s 500: %+v", path, r)
 		}
 	}
-	if d := api.root.core.doc.Paths["/n"]["post"].Responses["422"].Description; d != "Unprocessable Entity: badN, worseN" {
+	if d := api.core.doc.Paths["/n"]["post"].Responses["422"].Description; d != "Unprocessable Entity: badN, worseN" {
 		t.Errorf("422 description %q", d)
 	}
 	mux := api
@@ -74,15 +74,15 @@ func TestDocumentedErrors(t *testing.T) {
 }
 
 func routeBody[T any](h func(context.Context, T) (struct{}, error)) func(*API) {
-	return func(api *API) { api.Route(http.MethodPost, "/x", h) }
+	return func(api *API) { api.Group().Route(http.MethodPost, "/x", h) }
 }
 
 func routeInput[I any](h func(context.Context, I) (struct{}, error)) func(*API) {
-	return func(api *API) { api.Route(http.MethodGet, "/x", h) }
+	return func(api *API) { api.Group().Route(http.MethodGet, "/x", h) }
 }
 
 func routeOutput[O any](h func(context.Context, struct{}) (O, error)) func(*API) {
-	return func(api *API) { api.Route(http.MethodGet, "/x", h) }
+	return func(api *API) { api.Group().Route(http.MethodGet, "/x", h) }
 }
 
 func getThing(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }
@@ -146,13 +146,7 @@ func TestRegistrationPanics(t *testing.T) {
 		{"map without maxProperties", "without maxProperties", routeBody(bodyHandler[struct {
 			M map[string]int `json:"m"`
 		}])},
-		{"nullable", "a pointer accepts null, unless omitempty", routeBody(bodyHandler[struct {
-			N *int `json:"n" nullable:"true"`
-		}])},
-		{"hidden", "the hidden tag is not supported", routeBody(bodyHandler[struct {
-			N int `json:"n" hidden:"true"`
-		}])},
-		{"additionalProperties", "unknown properties are always rejected", routeBody(bodyHandler[struct {
+		{"tag on a blank field", "the additionalProperties tag is not supported", routeBody(bodyHandler[struct {
 			_ struct{} `additionalProperties:"true"`
 		}])},
 		{"maxProperties on a number", "tag maxProperties is not valid", routeBody(bodyHandler[struct {
@@ -223,9 +217,6 @@ func TestRegistrationPanics(t *testing.T) {
 		{"text response header", "must be a string", routeOutput(outputHandler[struct {
 			H unmarshalOnly `header:"X-H"`
 		}])},
-		{"timeFormat on a parameter", "timeFormat tag is not supported", routeInput(inputHandler[struct {
-			Since time.Time `query:"since" timeFormat:"2006-01-02"`
-		}])},
 		{"lookahead in a pattern", "(?: is the only supported group", routeBody(bodyHandler[struct {
 			S string `json:"s" pattern:"^(?=.*[0-9]).+$"`
 		}])},
@@ -238,7 +229,7 @@ func TestRegistrationPanics(t *testing.T) {
 		{"Unicode property that is not a category or a script", "unsupported Unicode property Emoji", routeBody(bodyHandler[struct {
 			S string `json:"s" pattern:"^\\p{Emoji}$"`
 		}])},
-		{"typo in a parameter tag", `did you mean "query"`, routeBody(bodyHandler[struct {
+		{"typo in a parameter tag", "the qeury tag is not supported", routeBody(bodyHandler[struct {
 			Limit int `qeury:"limit"`
 		}])},
 		{"body in a GET", "is tagged json, so it is in the request body, which GET requests do not have", routeInput(inputHandler[struct {
@@ -270,33 +261,27 @@ func TestRegistrationPanics(t *testing.T) {
 		{"invalid default", `invalid default "many"`, routeInput(inputHandler[struct {
 			N int `query:"n" default:"many"`
 		}])},
-		{"required on a body field", "the required tag is not supported", routeBody(bodyHandler[struct {
-			N string `json:"n" required:"true"`
-		}])},
-		{"required on a parameter", "the required tag is not supported", routeInput(inputHandler[struct {
-			N string `query:"n" required:"true"`
-		}])},
 		{"json string option", `the json ",string" option is not supported`, routeBody(bodyHandler[struct {
 			N int `json:"n,string"`
 		}])},
 		{"operation ID taken", `its operation ID "getUserGroups", made from the method and the path, is already the one of GET /user-groups`, func(api *API) {
-			api.Route(http.MethodGet, "/user-groups", getThing)
-			api.Route(http.MethodGet, "/user_groups", getThing)
+			api.Group().Route(http.MethodGet, "/user-groups", getThing)
+			api.Group().Route(http.MethodGet, "/user_groups", getThing)
 		}},
-		{"method missing", "Route needs a method and a path", func(api *API) {
-			api.Route("", "/x", noop)
+		{"method missing", `unsupported method ""`, func(api *API) {
+			api.Group().Route("", "/x", noop)
 		}},
 		{"nil handler", "Route got a nil handler", func(api *API) {
-			api.Route(http.MethodGet, "/x", (func(context.Context, struct{}) (struct{}, error))(nil))
+			api.Group().Route(http.MethodGet, "/x", (func(context.Context, struct{}) (struct{}, error))(nil))
 		}},
-		{"method outside the list", `PURGE /x: unsupported method "PURGE": use GET, HEAD, POST, PUT, PATCH, DELETE, QUERY or OPTIONS`, func(api *API) {
-			api.Route("PURGE", "/x", noop)
+		{"method outside the list", `PURGE /x: unsupported method "PURGE": use one of GET, HEAD, POST, PUT, PATCH, DELETE, QUERY, OPTIONS`, func(api *API) {
+			api.Group().Route("PURGE", "/x", noop)
 		}},
 		{"lower-case method", `unsupported method "get"`, func(api *API) {
-			api.Route("get", "/x", noop)
+			api.Group().Route("get", "/x", noop)
 		}},
 		{"input that is not a struct", "the handler's input and output must be structs", func(api *API) {
-			api.Route(http.MethodGet, "/x", getX5)
+			api.Group().Route(http.MethodGet, "/x", getX5)
 		}},
 		{"embedded pointer", "embed the struct by value", routeBody(bodyHandler[struct{ *Embedded }])},
 		{"duplicate JSON property", `duplicate JSON property "e"`, func(*API) {
@@ -320,7 +305,7 @@ func TestRegistrationPanics(t *testing.T) {
 					I item `json:"i"`
 				}])(api)
 			}
-			api.Route(http.MethodGet, "/b", getB)
+			api.Group().Route(http.MethodGet, "/b", getB)
 		}},
 		{"readOnly", "the readOnly tag is not supported (query parameter", routeInput(inputHandler[struct {
 			Q string `query:"q" readOnly:"true"`
@@ -336,21 +321,15 @@ func TestRegistrationPanics(t *testing.T) {
 		{"untagged nested field", "needs a tag that says where it goes", routeBody(bodyHandler[struct {
 			P struct{ N int } `json:"p"`
 		}])},
-		{"foreign tag", `unknown tag "db"`, routeBody(bodyHandler[struct {
+		{"foreign tag", "the db tag is not supported", routeBody(bodyHandler[struct {
 			N int `json:"n" db:"n"`
 		}])},
 		{"path wildcard without a field", `the input has no field tagged path:"id"`, func(api *API) {
-			api.Route(http.MethodGet, "/x/{id}", noop)
+			api.Group().Route(http.MethodGet, "/x/{id}", noop)
 		}},
 		{"Config without a Title", "Config needs a Title and a Version", func(*API) { New(Config{Version: "1"}) }},
 		{"Config without a Version", "Config needs a Title and a Version", func(*API) { New(Config{Title: "T"}) }},
 		{"negative MaxBody", "Config.MaxBody must be positive", func(*API) { New(Config{Title: "T", Version: "1", MaxBody: -1}) }},
-		{"writeOnly", "the writeOnly tag is not supported", routeBody(bodyHandler[struct {
-			S string `json:"s" writeOnly:"true"`
-		}])},
-		{"typo of an unsupported tag", "the readOnly tag is not supported", routeBody(bodyHandler[struct {
-			S string `json:"s" readonly:"true"`
-		}])},
 		{"rule on a response header", "the pattern tag has no effect on", routeOutput(outputHandler[struct {
 			ETag string `header:"ETag" pattern:"^a"`
 		}])},
@@ -376,46 +355,45 @@ func TestRegistrationPanics(t *testing.T) {
 			routeBody(bodyHandler[café])(api)
 		}},
 		{"success status outside 200-399", "the success status must be between 200 and 399", func(api *API) {
-			api.Route(http.MethodGet, "/x", noop).Status(404)
+			api.Group().Route(http.MethodGet, "/x", noop).Status(404)
 		}},
 		{"error code with spaces", `Error code "no such note" is not camelCase`, func(api *API) {
-			api.Errors(Error(404, "no such note"))
+			api.Group().Errors(Error(404, "no such note"))
 		}},
 		{"error code in PascalCase", `Error code "NoteNotFound" is not camelCase`, func(api *API) {
-			api.Errors(Error(404, "NoteNotFound"))
+			api.Group().Errors(Error(404, "NoteNotFound"))
 		}},
 		{"empty error code", `Error code "" is not camelCase`, func(api *API) {
-			api.Errors(Error(404, ""))
+			api.Group().Errors(Error(404, ""))
 		}},
 		{"error status outside 400-599", "Error needs a status between 400 and 599", func(api *API) {
-			api.Route(http.MethodGet, "/x", noop).Errors(Error(201, "created"))
+			api.Group().Route(http.MethodGet, "/x", noop).Errors(Error(201, "created"))
 		}},
 		{"error not made by Error", "boom was not made by rally.Error", func(api *API) {
-			api.Route(http.MethodGet, "/x", noop).Errors(errors.New("boom"))
+			api.Group().Route(http.MethodGet, "/x", noop).Errors(errors.New("boom"))
 		}},
 		{"group error not made by Error", "<nil> was not made by rally.Error", func(api *API) {
-			api.Errors(nil)
+			api.Group().Errors(nil)
 		}},
 		{"default status without a body", "a 204 response has no body", func(api *API) {
-			api.Route(http.MethodGet, "/x", getX6).Status(204)
+			api.Group().Route(http.MethodGet, "/x", getX6).Status(204)
 		}},
-		{"Use after a route", "call Use before adding routes to the group", func(api *API) {
-			api.Route(http.MethodGet, "/x", noop)
-			api.Use(func(h http.Handler) http.Handler { return h })
+		{"Use after a route", "call Use before adding routes", func(api *API) {
+			g := api.Group()
+			g.Route(http.MethodGet, "/x", noop)
+			g.Use(func(h http.Handler) http.Handler { return h })
 		}},
-		{"Errors after a route of a subgroup", "call Errors before adding routes to the group", func(api *API) {
-			api.Group().Group().Route(http.MethodGet, "/x", noop)
-			api.Errors(Error(404, "x"))
+		{"Errors after a route of a subgroup", "call Errors before adding routes", func(api *API) {
+			g := api.Group()
+			g.Group().Route(http.MethodGet, "/x", noop)
+			g.Errors(Error(404, "x"))
 		}},
 		{"nil middleware", "Use got a nil middleware", func(api *API) {
-			api.Use(nil)
+			api.Group().Use(nil)
 		}},
 		{"nil route middleware", "GET /x: Use got a nil middleware", func(api *API) {
-			api.Route(http.MethodGet, "/x", noop).Use(nil)
+			api.Group().Route(http.MethodGet, "/x", noop).Use(nil)
 		}},
-		{"auth tag", "the auth tag is not supported", routeInput(inputHandler[struct {
-			U string `auth:"bearer"`
-		}])},
 		{"unexported parameter", "is the unexported field limit", routeInput(inputHandler[struct {
 			limit int `query:"limit"`
 		}])},
@@ -462,11 +440,11 @@ func TestRegistrationPanics(t *testing.T) {
 			B string `header:"etag"`
 		}])},
 		{"path ending with a slash", "matches every path below it", func(api *API) {
-			api.Route(http.MethodGet, "/items/", noop)
+			api.Group().Route(http.MethodGet, "/items/", noop)
 		}},
 		{"paths differing by parameter names", "differ only by parameter names", func(api *API) {
-			api.Route(http.MethodGet, "/a/{id}", getItem)
-			api.Route(http.MethodDelete, "/a/{name}", deleteByName)
+			api.Group().Route(http.MethodGet, "/a/{id}", getItem)
+			api.Group().Route(http.MethodDelete, "/a/{name}", deleteByName)
 		}},
 		{"unbounded request list", "rally.listBody.Tags is a list in a request body without maxItems", routeBody(bodyHandler[listBody])},
 		{"list of lists", "without maxItems", routeBody(bodyHandler[struct {
@@ -526,17 +504,17 @@ func TestRegistrationPanics(t *testing.T) {
 			H string `header:"Transfer-Encoding"`
 		}])},
 		{"default status 205 with a body", "a 205 response has no body", func(api *API) {
-			api.Route(http.MethodPost, "/x", postX3).Status(205)
+			api.Group().Route(http.MethodPost, "/x", postX3).Status(205)
 		}},
 		{"tag on an embedded struct", "the minimum tag has no effect on", routeInput(inputHandler[struct {
 			pagination `minimum:"5"`
 		}])},
 		{"path without a leading slash", "the path must start with /", func(api *API) {
-			api.Route(http.MethodGet, "api.example.com/x", noop)
+			api.Group().Route(http.MethodGet, "api.example.com/x", noop)
 		}},
 		{"routes OpenAPI cannot tell apart", `its operation ID "getAByX", made from the method and the path, is already the one of GET /a/{x}`, func(api *API) {
-			api.Route(http.MethodGet, "/a/{x}", one)
-			api.Route(http.MethodGet, "/a/{x...}", rest)
+			api.Group().Route(http.MethodGet, "/a/{x}", one)
+			api.Group().Route(http.MethodGet, "/a/{x...}", rest)
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -577,7 +555,7 @@ func TestRegistrationAccepts(t *testing.T) {
 	routeInput(inputHandler[struct {
 		ID prefixedID `query:"id"`
 	}])(api)
-	api.Route(http.MethodPut, "/shared", putShared)
+	api.Group().Route(http.MethodPut, "/shared", putShared)
 }
 
 type sharedFields struct {

@@ -113,7 +113,7 @@ func TestRules(t *testing.T) {
 
 func TestFloatRules(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodPost, "/x", postX6)
+	api.Group().Route(http.MethodPost, "/x", postX6)
 	for _, c := range []struct {
 		query, body string
 		want        int
