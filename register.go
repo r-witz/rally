@@ -22,11 +22,7 @@ type Group struct {
 }
 
 // Group returns a group inside this one.
-func (g *Group) Group() *Group {
-	registration.Lock()
-	defer registration.Unlock()
-	return &Group{core: g.core, parent: g}
-}
+func (g *Group) Group() *Group { return &Group{core: g.core, parent: g} }
 
 // Use adds middlewares to every route of the group, outermost first. It must
 // be called before the group's first route.
@@ -89,8 +85,9 @@ func declare(where string, errs []error) []*problem {
 //
 // The operation's ID in the document, which generated clients name their
 // methods after, is made from the method and the path: getNotesById for
-// GET /notes/{id}. The success status is 204 when the output has no body, 200
-// otherwise: Route.Status changes it, e.g. to 201 for a route that creates.
+// GET /notes/{id}. The success status is 200, or 204 when the output has no
+// body (except for HEAD): Route.Status changes it, e.g. to 201 for a route
+// that creates.
 //
 // Everything is analyzed here, once: misconfigurations panic at startup, and
 // requests only go through precompiled functions.
@@ -106,18 +103,15 @@ func (g *Group) Route[I, O any](method, path string, handler func(context.Contex
 // Route is a registered route. Its methods add to it and return it, to chain
 // them after Group.Route.
 type Route struct {
-	*opInfo
-	core        *core
-	plan        *plan
-	doc         *opDoc
-	op          http.Handler
-	middlewares []func(http.Handler) http.Handler
-	entry       *entry
-	messages    map[int][]string
-}
-
-type opInfo struct {
+	core                    *core
 	route, method, path, id string
+	plan                    *plan
+	doc                     *opDoc
+	success                 *response
+	op                      http.Handler
+	middlewares             []func(http.Handler) http.Handler
+	entry                   *entry
+	codes                   map[int][]string
 }
 
 type entry struct{ h http.Handler }
@@ -161,7 +155,7 @@ func (r *Route) Doc(text string) *Route {
 func (r *Route) Status(code int) *Route {
 	registration.Lock()
 	defer registration.Unlock()
-	r.plan.setStatus(r.route, r.doc, code)
+	r.setStatus(code)
 	return r
 }
 
@@ -181,17 +175,14 @@ type headerWriter struct {
 type plan struct {
 	params []paramBinder
 
-	hasBody bool
 	bodyDec decFunc
 	maxBody int64
 
-	defaultStatus int
-	success       *response
-	errStatuses   []int
-	headers       []headerWriter
-	setCookie     []int
-	hasOut        bool
-	outEnc        encFunc
+	status      int
+	errStatuses []int
+	headers     []headerWriter
+	setCookie   []int
+	outEnc      encFunc
 }
 
 var methods = []string{
@@ -221,41 +212,33 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 		panic(fmt.Errorf("rally: %s: its operation ID %q, made from the method and the path, is already the one of %s: rename one of the paths", route, id, prev))
 	}
 
-	var middlewares []func(http.Handler) http.Handler
+	p := &plan{maxBody: c.config.MaxBody}
+	doc := &opDoc{OperationID: id, Responses: map[string]*response{}}
+	r := &Route{core: c, route: route, method: method, path: path, id: id, plan: p, doc: doc, entry: &entry{}, codes: map[int][]string{}}
+	var h http.Handler = r.entry
 	var declared []*problem
 	for x := g; x != nil; x = x.parent {
 		x.routes = true
-		middlewares = append(slices.Clip(x.middlewares), middlewares...)
+		for _, m := range slices.Backward(x.middlewares) {
+			h = m(h)
+		}
 		declared = append(slices.Clip(x.errors), declared...)
 	}
-	e := &entry{}
-	var h http.Handler = e
-	info := &opInfo{route: route, method: method, path: path, id: id}
-	for i := len(middlewares) - 1; i >= 0; i-- {
-		h = middlewares[i](h)
-	}
 
-	reg := c.registry
-	reg.claims = map[reflect.Type]typeUse{}
-	doc := &opDoc{OperationID: id, Responses: map[string]*response{}}
-	p := &plan{maxBody: c.config.MaxBody}
-	p.compileInput(reg, info, doc, in)
-	p.compileOutput(reg, info, doc, out)
+	c.registry.claims = map[reflect.Type]typeUse{}
+	r.compileInput(in)
+	r.compileOutput(out)
 	status := http.StatusOK
-	if !p.hasOut && method != http.MethodHead {
+	if p.outEnc == nil && method != http.MethodHead {
 		status = http.StatusNoContent
 	}
-	p.setStatus(route, doc, status)
-	r := &Route{opInfo: info, core: c, plan: p, doc: doc, entry: e, messages: map[int][]string{}}
+	r.setStatus(status)
 	rallyErrors := []*problem{errParamsInvalid, errTooManyParams}
-	if p.hasBody {
-		rallyErrors = append(rallyErrors, errMalformedJSON, errBodyRequired, errBodyUnreadable)
+	if p.bodyDec != nil {
+		rallyErrors = append(rallyErrors, errMalformedJSON, errBodyRequired, errBodyUnreadable, errBodyTooLarge, errUnsupportedMediaType, errBodyInvalid)
 	}
-	if p.hasOut {
+	if p.outEnc != nil {
 		rallyErrors = append(rallyErrors, errNotAcceptable)
-	}
-	if p.hasBody {
-		rallyErrors = append(rallyErrors, errBodyTooLarge, errUnsupportedMediaType, errBodyInvalid)
 	}
 	r.addErrors(append(rallyErrors, errUnexpected))
 	r.addErrors(declared)
@@ -268,54 +251,46 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	if other, ok := c.templates[template]; ok && other != docPath {
 		panic(fmt.Errorf("rally: %s: OpenAPI cannot tell %s and %s apart, which differ only by parameter names: use the same names", route, docPath, other))
 	}
-	docMethod := strings.ToLower(method)
 	c.mux.Handle(route, h)
 	c.templates[template] = docPath
 	if c.doc.Paths[docPath] == nil {
 		c.doc.Paths[docPath] = pathItem{}
 	}
-	c.doc.Paths[docPath][docMethod] = doc
-	maps.Copy(reg.uses, reg.claims)
+	c.doc.Paths[docPath][strings.ToLower(method)] = doc
+	maps.Copy(c.registry.uses, c.registry.claims)
 	c.operationIDs[id] = route
 	r.op = newOp(p)
-	e.h = r.op
+	r.entry.h = r.op
 	return r
 }
 
 func (r *Route) addErrors(ps []*problem) {
 	for _, p := range ps {
-		if !slices.Contains(r.messages[p.Status], p.Code) {
-			r.messages[p.Status] = append(r.messages[p.Status], p.Code)
+		if !slices.Contains(r.codes[p.Status], p.Code) {
+			r.codes[p.Status] = append(r.codes[p.Status], p.Code)
 		}
-		r.documentError(p.Status)
+		if !slices.Contains(r.plan.errStatuses, p.Status) {
+			r.plan.errStatuses = append(r.plan.errStatuses, p.Status)
+		}
+		r.doc.Responses[strconv.Itoa(p.Status)] = &response{
+			Description: http.StatusText(p.Status) + ": " + strings.Join(r.codes[p.Status], ", "),
+			Content:     map[string]*mediaType{"application/problem+json": {Schema: r.core.registry.structRef(problemType, "")}},
+		}
 	}
 }
 
-func (r *Route) documentError(code int) {
-	if !slices.Contains(r.plan.errStatuses, code) {
-		r.plan.errStatuses = append(r.plan.errStatuses, code)
-	}
-	desc := http.StatusText(code)
-	if msgs := r.messages[code]; len(msgs) > 0 {
-		desc += ": " + strings.Join(msgs, ", ")
-	}
-	r.doc.Responses[strconv.Itoa(code)] = &response{Description: desc, Content: map[string]*mediaType{
-		"application/problem+json": {Schema: r.core.registry.problemSchema()},
-	}}
-}
-
-func (p *plan) setStatus(route string, doc *opDoc, code int) {
+func (r *Route) setStatus(code int) {
 	if code < 200 || code > 399 {
-		panic(fmt.Errorf("rally: %s: the success status must be between 200 and 399", route))
+		panic(fmt.Errorf("rally: %s: the success status must be between 200 and 399", r.route))
 	}
-	if p.hasOut && bodiless(code) {
-		panic(fmt.Errorf("rally: %s: a %d response has no body, but the output has fields", route, code))
+	if r.plan.outEnc != nil && bodiless(code) {
+		panic(fmt.Errorf("rally: %s: a %d response has no body, but the output has fields", r.route, code))
 	}
-	delete(doc.Responses, strconv.Itoa(p.defaultStatus))
-	resp := *p.success
+	delete(r.doc.Responses, strconv.Itoa(r.plan.status))
+	resp := *r.success
 	resp.Description = http.StatusText(code)
-	doc.Responses[strconv.Itoa(code)] = &resp
-	p.defaultStatus = code
+	r.doc.Responses[strconv.Itoa(code)] = &resp
+	r.plan.status = code
 }
 
 func operationID(method, path string) string {
@@ -339,42 +314,40 @@ func bodiless(status int) bool {
 	return status == http.StatusNoContent || status == http.StatusResetContent || status == http.StatusNotModified
 }
 
-func (p *plan) compileInput(reg *registry, info *opInfo, doc *opDoc, t reflect.Type) {
+func (r *Route) compileInput(t reflect.Type) {
+	reg, p := r.core.registry, r.plan
 	reg.input = true
 	defer func() { reg.input = false }()
 	walkFields(t, func(f reflect.StructField, index []int) bool {
 		if in, _ := paramLocation(f); in != 0 {
-			b, d := newParamBinder(reg, info, f, index)
+			b, d := newParamBinder(r, f, index)
 			for _, other := range p.params {
 				if other.in == b.in && (other.name == b.name || b.key != "" && other.key == b.key) {
-					panic(fmt.Errorf("rally: %s parameter %q of %s is declared twice", inNames[b.in], b.name, info.route))
+					panic(fmt.Errorf("rally: %s parameter %q of %s is declared twice", inNames[b.in], b.name, r.route))
 				}
 			}
 			p.params = append(p.params, b)
-			if d != nil {
-				doc.Parameters = append(doc.Parameters, d)
-			}
+			r.doc.Parameters = append(r.doc.Parameters, d)
 			return false
 		}
 		return embedded(f)
 	})
-	for _, name := range pathParams(info.path) {
+	for _, name := range pathParams(r.path) {
 		if !slices.ContainsFunc(p.params, func(b paramBinder) bool { return b.in == inPath && b.name == name }) {
-			panic(fmt.Errorf("rally: %s: the input has no field tagged path:%q", info.route, name))
+			panic(fmt.Errorf("rally: %s: the input has no field tagged path:%q", r.route, name))
 		}
 	}
 	fields := fieldsOf(t)
 	if len(fields) == 0 {
 		return
 	}
-	if info.method == http.MethodGet || info.method == http.MethodHead {
+	if r.method == http.MethodGet || r.method == http.MethodHead {
 		panic(fmt.Errorf("rally: %s: %s.%s is tagged json, so it is in the request body, which %s requests do not have: tag it path, query, header or cookie",
-			info.route, t, fields[0].goName, info.method))
+			r.route, t, fields[0].goName, r.method))
 	}
-	reg.claimBody(t, info.route, "the body of "+info.route, false, false, true)
-	p.hasBody = true
+	reg.claimBody(t, r.route, "the body of "+r.route, false, false, true)
 	p.bodyDec = compileDecoder(t, nil, nil, false)
-	doc.RequestBody = &requestBody{Required: true, Content: jsonContent(reg.valueSchema(t, info.id+"Request", false, nil, nil))}
+	r.doc.RequestBody = &requestBody{Required: true, Content: jsonContent(reg.schema(t, r.id+"Request"))}
 }
 
 func embedded(f reflect.StructField) bool {
@@ -410,8 +383,8 @@ func pathParams(path string) []string {
 	}
 }
 
-func (p *plan) compileOutput(reg *registry, info *opInfo, doc *opDoc, t reflect.Type) {
-	resp := &response{}
+func (r *Route) compileOutput(t reflect.Type) {
+	reg, p, resp := r.core.registry, r.plan, &response{}
 	walkFields(t, func(f reflect.StructField, index []int) bool {
 		where := t.String() + "." + f.Name
 		name := f.Tag.Get("header")
@@ -425,14 +398,14 @@ func (p *plan) compileOutput(reg *registry, info *opInfo, doc *opDoc, t reflect.
 		key := checkHeaderName(name, where)
 		switch {
 		case slices.ContainsFunc(p.headers, func(h headerWriter) bool { return h.key == key }) || key == "Set-Cookie" && p.setCookie != nil:
-			panic(fmt.Errorf("rally: response header %s of %s is declared twice", name, info.route))
+			panic(fmt.Errorf("rally: response header %s of %s is declared twice", name, r.route))
 		case key == "Set-Cookie":
 			if f.Type != cookiesType {
-				panic(fmt.Errorf("rally: response header %s of %s must be a []*http.Cookie", name, info.route))
+				panic(fmt.Errorf("rally: response header %s of %s must be a []*http.Cookie", name, r.route))
 			}
 			p.setCookie = index
 		case kindOf(f.Type) != kindString:
-			panic(fmt.Errorf("rally: response header %s of %s must be a string: format its value in the handler", name, info.route))
+			panic(fmt.Errorf("rally: response header %s of %s must be a string: format its value in the handler", name, r.route))
 		default:
 			p.headers = append(p.headers, headerWriter{key: key, index: index})
 		}
@@ -446,14 +419,13 @@ func (p *plan) compileOutput(reg *registry, info *opInfo, doc *opDoc, t reflect.
 		resp.Headers[name] = &header{Description: f.Tag.Get("description"), Schema: s}
 		return false
 	})
-	p.success = resp
+	r.success = resp
 	if len(fieldsOf(t)) == 0 {
 		return
 	}
-	reg.claimBody(t, info.route, "the response of "+info.route, false, false, true)
-	p.hasOut = true
+	reg.claimBody(t, r.route, "the response of "+r.route, false, false, true)
 	p.outEnc = compileEncoder(t)
-	resp.Content = jsonContent(reg.valueSchema(t, info.id+"Response", false, nil, nil))
+	resp.Content = jsonContent(reg.schema(t, r.id+"Response"))
 }
 
 func jsonContent(s *schema) map[string]*mediaType {

@@ -1,6 +1,7 @@
 package rally
 
 import (
+	"cmp"
 	"math/big"
 	"math/bits"
 	"strconv"
@@ -82,23 +83,11 @@ func parseDecimal(s string) (decimal, bool) {
 }
 
 func (d decimal) cmp(o decimal) int {
-	switch {
-	case d.digits == "" && o.digits == "":
-		return 0
-	case d.digits == "":
-		return o.sign() * -1
-	case o.digits == "":
-		return d.sign()
-	case d.neg != o.neg:
-		return d.sign()
+	if ds, os := d.sign(), o.sign(); ds != os || ds == 0 {
+		return cmp.Compare(ds, os)
 	}
-	c := 0
-	if a, b := len(d.digits)+d.exp, len(o.digits)+o.exp; a != b {
-		c = 1
-		if a < b {
-			c = -1
-		}
-	} else {
+	c := cmp.Compare(len(d.digits)+d.exp, len(o.digits)+o.exp)
+	if c == 0 {
 		c = strings.Compare(d.digits, o.digits)
 	}
 	if d.neg {
