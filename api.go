@@ -1,7 +1,6 @@
 package rally
 
 import (
-	"context"
 	"encoding/json"
 	"html"
 	"net/http"
@@ -35,10 +34,10 @@ const (
 	docsPath       = "/docs"
 )
 
-// API is an http.Handler serving the routes registered on it and its groups,
-// and documenting them.
+// API is an http.Handler serving the routes of its groups, and documenting
+// them.
 type API struct {
-	root *Group
+	core *core
 }
 
 type core struct {
@@ -79,38 +78,20 @@ func New(config Config) *API {
 		c.mux.HandleFunc("GET "+openAPIPath, c.serveSpec)
 		c.mux.Handle("GET "+docsPath, docsHandler(config.Title, openAPIPath[1:]))
 	}
-	c.mux.Handle("/", notFoundHandler(c.mux))
-	return &API{root: &Group{core: c}}
+	c.mux.HandleFunc("/", c.notFound)
+	return &API{core: c}
 }
 
 // ServeHTTP serves a request.
-func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.root.core.mux.ServeHTTP(w, r) }
+func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.core.mux.ServeHTTP(w, r) }
 
-// Use adds middlewares to every route of the API, outermost first. It must be
-// called before the first route.
-func (a *API) Use(middlewares ...func(http.Handler) http.Handler) *API {
-	a.root.Use(middlewares...)
-	return a
-}
-
-// Errors declares errors that every route of the API can return, e.g. from a
-// middleware. It must be called before the first route.
-func (a *API) Errors(errs ...error) *API {
-	a.root.Errors(errs...)
-	return a
-}
-
-// Group returns a group of routes sharing middlewares and errors.
-func (a *API) Group() *Group { return a.root.Group() }
-
-// Route adds a route: see Group.Route.
-func (a *API) Route[I, O any](method, path string, handler func(context.Context, I) (O, error)) *Route {
-	return a.root.Route(method, path, handler)
-}
+// Group returns a group, on which routes are added. The routes of a group
+// share its middlewares and errors.
+func (a *API) Group() *Group { return &Group{core: a.core} }
 
 // OpenAPI returns the OpenAPI document as JSON, e.g. to write it to a file
 // and check it in CI.
-func (a *API) OpenAPI() ([]byte, error) { return a.root.core.openAPI() }
+func (a *API) OpenAPI() ([]byte, error) { return a.core.openAPI() }
 
 func (c *core) openAPI() ([]byte, error) {
 	registration.Lock()
@@ -128,30 +109,28 @@ func (c *core) serveSpec(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
-func notFoundHandler(mux *http.ServeMux) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var allowed []string
-		probe := *r
-		for _, m := range methods {
-			probe.Method = m
-			if _, p := mux.Handler(&probe); p != "" && p != "/" {
-				allowed = append(allowed, m)
-			}
+func (c *core) notFound(w http.ResponseWriter, r *http.Request) {
+	var allowed []string
+	probe := *r
+	for _, m := range methods {
+		probe.Method = m
+		if _, p := c.mux.Handler(&probe); p != "" && p != "/" {
+			allowed = append(allowed, m)
 		}
-		if len(allowed) == 0 {
-			writeProblem(w, newProblem(http.StatusNotFound, "notFound"))
-			return
-		}
-		if !slices.Contains(allowed, http.MethodOptions) {
-			allowed = append(allowed, http.MethodOptions)
-		}
-		w.Header().Set("Allow", strings.Join(allowed, ", "))
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		writeProblem(w, newProblem(http.StatusMethodNotAllowed, "methodNotAllowed"))
-	})
+	}
+	if len(allowed) == 0 {
+		writeProblem(w, newProblem(http.StatusNotFound, "notFound"))
+		return
+	}
+	if !slices.Contains(allowed, http.MethodOptions) {
+		allowed = append(allowed, http.MethodOptions)
+	}
+	w.Header().Set("Allow", strings.Join(allowed, ", "))
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeProblem(w, newProblem(http.StatusMethodNotAllowed, "methodNotAllowed"))
 }
 
 const scalarScript = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.75.1/dist/browser/standalone.js"

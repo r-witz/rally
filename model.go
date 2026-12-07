@@ -3,7 +3,6 @@ package rally
 import (
 	"encoding"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -140,7 +139,7 @@ type field struct {
 
 var (
 	fieldsCache = map[reflect.Type][]*field{}
-	located     = map[reflect.Type]bool{}
+	located     = map[reflect.Type][]reflect.StructField{}
 )
 
 func fieldsOf(root reflect.Type) []*field {
@@ -159,10 +158,6 @@ func fieldsOf(root reflect.Type) []*field {
 			sf := t.Field(i)
 			where := t.String() + "." + sf.Name
 			tag := sf.Tag.Get("json")
-			if sf.Name == "_" || tag == "-" {
-				checkTags(where, sf.Tag, ignoredTags)
-				continue
-			}
 			name, opts, _ := strings.Cut(tag, ",")
 			if sf.Anonymous && name == "" {
 				checkTags(where, sf.Tag, ignoredTags)
@@ -174,12 +169,13 @@ func fieldsOf(root reflect.Type) []*field {
 					continue
 				}
 			}
-			if !sf.IsExported() {
-				checkTags(where, sf.Tag, ignoredTags)
+			if in, _ := paramLocation(sf); in != 0 && sf.Name != "_" {
+				sf.Index = append(slices.Clip(base), i)
+				located[root] = append(located[root], sf)
 				continue
 			}
-			if in, _ := paramLocation(sf); in != 0 {
-				located[root] = true
+			if sf.Name == "_" || tag == "-" || !sf.IsExported() {
+				checkTags(where, sf.Tag, ignoredTags)
 				continue
 			}
 			if name == "" {
@@ -289,23 +285,6 @@ var (
 	knownTags          = slices.Concat([]string{"path", "query", "header", "cookie"}, fieldTags)
 )
 
-var unsupportedTags = map[string]string{
-	"format":               "use pattern; time.Time and uuid.UUID fields are documented with their format",
-	"nullable":             "a pointer accepts null, unless omitempty",
-	"additionalProperties": "unknown properties are always rejected",
-	"contentType":          "bodies are application/json",
-	"timeFormat":           "time.Time values are RFC 3339, use a string for another format",
-	"readOnly":             "give requests and responses their own types",
-	"writeOnly":            "give requests and responses their own types",
-	"patternDescription":   "the error message shows the pattern",
-	"const":                "use enum with one value", "dependentRequired": "",
-	"hidden": "", "encoding": "", "deprecated": "deprecate the whole route with Route.Deprecated",
-	"auth":     "authenticate in a middleware, which passes the user to handlers through the request context",
-	"doc":      "use description",
-	"examples": "use example, which takes one value",
-	"required": "a body field is required unless it has omitempty, omitzero or a default, a parameter unless it has a default or is a pointer",
-}
-
 func checkTags(where string, tag reflect.StructTag, allowed []string) {
 	for _, name := range tagNames(tag) {
 		if slices.Contains(knownTags, name) {
@@ -317,20 +296,7 @@ func checkTags(where string, tag reflect.StructTag, allowed []string) {
 			}
 			continue
 		}
-		if _, ok := unsupportedTags[name]; ok {
-			unsupportedTag(name, where)
-		}
-		for _, known := range knownTags {
-			if closeTo(name, known) {
-				panic(fmt.Errorf("rally: unknown tag %q on %s, did you mean %q?", name, where, known))
-			}
-		}
-		for unsupported := range unsupportedTags {
-			if closeTo(name, unsupported) {
-				unsupportedTag(unsupported, where)
-			}
-		}
-		panic(fmt.Errorf("rally: unknown tag %q on %s: rally does not use it, and the types of handlers are only for rally", name, where))
+		panic(fmt.Errorf("rally: the %s tag is not supported (%s)", name, where))
 	}
 }
 
@@ -364,34 +330,4 @@ func tagNames(tag reflect.StructTag) []string {
 		tag = tag[i+1:]
 	}
 	return names
-}
-
-func oneEditApart(a, b string) bool {
-	if len(a) > len(b) {
-		a, b = b, a
-	}
-	if len(b)-len(a) > 1 {
-		return false
-	}
-	i := 0
-	for i < len(a) && a[i] == b[i] {
-		i++
-	}
-	if len(a) < len(b) {
-		return a[i:] == b[i+1:]
-	}
-	return a[i+1:] == b[i+1:] ||
-		i+1 < len(a) && a[i] == b[i+1] && a[i+1] == b[i] && a[i+2:] == b[i+2:]
-}
-
-func closeTo(name, known string) bool {
-	return strings.EqualFold(name, known) || (len(known) >= 6 || slices.Contains(inNames[:], known) && len(known) >= 4) && oneEditApart(name, known)
-}
-
-func unsupportedTag(name, where string) {
-	msg := fmt.Sprintf("rally: the %s tag is not supported (%s)", name, where)
-	if hint := unsupportedTags[name]; hint != "" {
-		msg += ": " + hint
-	}
-	panic(errors.New(msg))
 }

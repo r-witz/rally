@@ -68,7 +68,7 @@ func TestRFC3339(t *testing.T) {
 		T time.Time `json:"t"`
 	}
 	api := rally.New(rally.Config{Title: "T", Version: "1"})
-	api.Route(http.MethodPost, "/t", func(_ context.Context, i in) (out, error) { return out(i), nil })
+	api.Group().Route(http.MethodPost, "/t", func(_ context.Context, i in) (out, error) { return out(i), nil })
 	raw, err := api.OpenAPI()
 	if err != nil {
 		t.Fatal(err)

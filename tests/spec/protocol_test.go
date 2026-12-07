@@ -55,20 +55,20 @@ type protoBodyOut struct {
 
 func protoAPI() *rally.API {
 	api := rally.New(rally.Config{Title: "T", Version: "1", MaxBody: 1000})
-	api.Route(http.MethodGet, "/q", func(_ context.Context, in protoIn) (protoOut, error) {
+	api.Group().Route(http.MethodGet, "/q", func(_ context.Context, in protoIn) (protoOut, error) {
 		return protoOut(in), nil
 	})
-	api.Route(http.MethodPost, "/b", func(_ context.Context, in protoBody) (protoBodyOut, error) {
+	api.Group().Route(http.MethodPost, "/b", func(_ context.Context, in protoBody) (protoBodyOut, error) {
 		return protoBodyOut(in), nil
 	})
-	api.Route(http.MethodGet, "/lmt", func(context.Context, struct{}) (struct {
+	api.Group().Route(http.MethodGet, "/lmt", func(context.Context, struct{}) (struct {
 		T time.Time `json:"t"`
 	}, error) {
 		return struct {
 			T time.Time `json:"t"`
 		}{time.Date(1900, 1, 1, 0, 9, 21, 0, time.FixedZone("LMT", 561))}, nil
 	})
-	api.Route(http.MethodGet, "/p/{id}", func(_ context.Context, in struct {
+	api.Group().Route(http.MethodGet, "/p/{id}", func(_ context.Context, in struct {
 		ID string `path:"id"`
 	}) (struct {
 		ID string `json:"id"`
@@ -77,7 +77,7 @@ func protoAPI() *rally.API {
 			ID string `json:"id"`
 		}{in.ID}, nil
 	})
-	api.Route("QUERY", "/search", func(_ context.Context, in protoQuery) (protoBodyOut, error) {
+	api.Group().Route("QUERY", "/search", func(_ context.Context, in protoQuery) (protoBodyOut, error) {
 		return protoBodyOut{Age: in.Age}, nil
 	})
 	return api

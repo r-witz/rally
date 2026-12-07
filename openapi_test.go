@@ -12,7 +12,7 @@ import (
 
 func TestOpenAPIDocumentation(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodGet, "/a/{x}/{y}", getAByXByY).Errors(Error(404, "noA"))
+	api.Group().Route(http.MethodGet, "/a/{x}/{y}", getAByXByY).Errors(Error(404, "noA"))
 	op := docOf(api).Paths["/a/{x}/{y}"]["get"]
 	if len(op.Parameters) != 2 || op.Parameters[1].Name != "y" || op.Parameters[1].In != "path" {
 		t.Errorf("path parameters: %+v", op.Parameters)
@@ -50,7 +50,7 @@ type describedOutput struct {
 func TestDescriptionsExamplesAndResponseEnums(t *testing.T) {
 	logs := captureLogs(t)
 	api := newAPI()
-	api.Route(http.MethodPost, "/pets/{id}", postPetsById).Status(http.StatusOK)
+	api.Group().Route(http.MethodPost, "/pets/{id}", postPetsById).Status(http.StatusOK)
 	b, err := api.OpenAPI()
 	if err != nil {
 		t.Fatal(err)

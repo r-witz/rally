@@ -10,7 +10,7 @@ Everything rally does, feature by feature. The [README](../README.md) has the ov
 
 ## Routes
 
-An API is an `http.Handler`. `Route` adds a route: a method, a path and a handler.
+An API is an `http.Handler`. Routes are added on a group, whose routes share its middlewares and errors (see [Middlewares and groups](#middlewares-and-groups)). `Route` adds a route: a method, a path and a handler.
 
 ```go
 var ErrNoteNotFound = rally.Error(404, "noteNotFound")
@@ -29,7 +29,8 @@ func getNote(ctx context.Context, in NoteID) (Note, error) {
 
 func main() {
 	api := rally.New(rally.Config{Title: "Notes", Version: "1.0.0"})
-	api.Route("GET", "/notes/{id}", getNote).Errors(ErrNoteNotFound)
+	notes := api.Group()
+	notes.Route("GET", "/notes/{id}", getNote).Errors(ErrNoteNotFound)
 	http.ListenAndServe(":8888", api)
 }
 ```
@@ -189,13 +190,13 @@ type NoteInput struct {
 Each of these is a panic that says how to fix it, for example:
 
 ```text
-rally: unknown tag "minLenght" on main.NoteInput.Title, did you mean "minLength"?
+rally: main.NoteInput.Tags is a list in a request body without maxItems: bound it (wrap a list of lists or a map of lists in a struct)
 ```
 
-- **Tags.** Misspelled tags (`minLenght`, `qeury`), unsupported ones (such as `format`, `nullable`, `readOnly`, `required`, `const` or `examples`), tags placed where they have no effect, and tags rally does not use, such as `validate`, `binding` (Gin) or `db`: the types of handlers are only for rally.
+- **Tags.** Misspelled tags (`minLenght`, `qeury`), tags rally does not support, such as `format`, `nullable`, `readOnly`, `required`, `validate`, `binding` (Gin) or `db`, and tags placed where they have no effect.
 - **Rules.** Rules that no value can pass (`minimum:"10" maximum:"1"`, `minimum:"200"` on an `int8`, an enum value that breaks `maxLength`), and defaults or examples that break their rules.
 - **Bodies.** A list in a request body without `maxItems`, a map without `maxProperties`, a type used in both directions, body fields on a `GET` or `HEAD` route, parameter tags in a nested type.
-- **Fields.** Fields without a `json`, `path`, `query`, `header` or `cookie` tag; unexported fields with a parameter tag.
+- **Fields.** Fields without a `json`, `path`, `query`, `header` or `cookie` tag; unexported fields with a parameter or header tag.
 - **Headers and cookies.** Invalid header and cookie names; the `Host` and `Cookie` headers (use `cookie:"name"`); a `Set-Cookie` header that is not a `[]*http.Cookie`.
 - **Types.** Unsupported types, such as interfaces, `[]byte`, arrays, maps with non-string keys, or a type with a custom `MarshalJSON`.
 - **Configuration.** A `Config` without `Title` or `Version`, a negative `MaxBody`.
@@ -258,10 +259,10 @@ Where errors come from:
   ```go
   var ErrNoteNotFound = rally.Error(404, "noteNotFound")
 
-  api.Route("GET", "/notes/{id}", getNote).Errors(ErrNoteNotFound)
+  notes.Route("GET", "/notes/{id}", getNote).Errors(ErrNoteNotFound)
   ```
   The code is a camelCase constant: a string built at run time, such as `"db: " + err.Error()`, does not compile, so no internal text reaches clients. Wrapping the error with `%w` keeps it for `errors.Is` and your logs, and the client still gets `"code": "noteNotFound"`. Any other error, or one whose status the route does not declare, is logged with `slog` and answered with a generic 500: the document lists every status a client can get.
-- **Middlewares** call `rally.WriteError(w, r, err)`, which behaves the same way. Declare their errors with `Errors` on the API, the group or the route.
+- **Middlewares** call `rally.WriteError(w, r, err)`, which behaves the same way. Declare their errors with `Errors` on the group or the route.
 - **Panics** are logged with their stack and answered with a 500.
 - **Unknown routes** get a 404, or a 405 with `Allow`; `OPTIONS` on an existing path gets a 204 with `Allow`.
 
@@ -299,18 +300,18 @@ Tool tests:
 
 ## Middlewares and groups
 
-Middlewares are plain `func(http.Handler) http.Handler`, so existing ones (logging, tracing, compression) apply as they are. They go on the API, on a group or on a route:
+Middlewares are plain `func(http.Handler) http.Handler`, so existing ones (logging, tracing, compression) apply as they are. They go on a group or on a route:
 
 ```go
-api.Use(logging)                                     // every route
-admin := api.Group().Use(readOnly).Errors(ErrReadOnly) // the group's routes
+v1 := api.Group().Use(logging)                          // the group's routes
+admin := v1.Group().Use(readOnly).Errors(ErrReadOnly)   // a group inside it
 admin.Route("DELETE", "/admin/stats", resetStats).Use(rateLimit) // this route
 ```
 
-- **Order.** A request goes through the API's middlewares, then those of the groups around the route, outermost first, then the route's, then the handler.
+- **Order.** A request goes through the middlewares of the groups around the route, outermost first, then the route's, then the handler.
 - **Groups** share middlewares and declared errors, and can be nested. They do not change paths or the document.
-- **`Use` and `Errors`** on the API or a group come before its first route, so that every route gets them.
-- **Middlewares wrap routes only**: the 404, 405 and `OPTIONS` answers and the document are not wrapped. For a middleware that sees every request, wrap the API itself (see [CORS](#cors)).
+- **`Use` and `Errors`** on a group come before its first route, so that every route gets them.
+- **Middlewares wrap routes only**: the 404, 405 and `OPTIONS` answers and the document are not wrapped. For a middleware that sees every request, wrap the API itself: `http.ListenAndServe(addr, logging(api))`.
 
 A middleware passes values to handlers through the request context (`r.WithContext`), and reports errors in the API's format with `rally.WriteError`.
 
@@ -318,7 +319,7 @@ A middleware passes values to handlers through the request context (`r.WithConte
 
 ### CORS
 
-Wrap the whole API: `http.ListenAndServe(addr, cors(api))`. `api.Use` is not enough: rally answers `OPTIONS` itself, outside the routes' middlewares.
+Wrap the whole API: `http.ListenAndServe(addr, cors(api))`. A group's `Use` is not enough: rally answers `OPTIONS` itself, outside the routes' middlewares.
 
 ### Timeouts
 
@@ -365,7 +366,7 @@ rally serves JSON APIs, and it checks and documents every value a handler reads 
   	Location string `header:"Location"` // the signed URL
   }
 
-  api.Route("GET", "/attachments/{id}", getAttachment).Status(http.StatusFound)
+  notes.Route("GET", "/attachments/{id}", getAttachment).Status(http.StatusFound)
   ```
 - **Free-form JSON: `any`, `map[string]any`, `json.RawMessage`.** rally cannot check or document a value whose shape it cannot see. Use a struct, or a bounded map such as ``map[string]string `maxProperties:"20"` ``.
 - **Custom `MarshalJSON`.** rally cannot see what it writes either. Use `MarshalText` for values written as strings, such as an amount `"12.50"`.

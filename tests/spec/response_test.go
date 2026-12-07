@@ -43,7 +43,7 @@ func TestResponsesMatchDocument(t *testing.T) {
 	}
 	api := rally.New(rally.Config{Title: "T", Version: "1"})
 	for i := range bodies {
-		api.Route(http.MethodGet, fmt.Sprintf("/r/%d", i), func(context.Context, struct{}) (respBody, error) {
+		api.Group().Route(http.MethodGet, fmt.Sprintf("/r/%d", i), func(context.Context, struct{}) (respBody, error) {
 			return bodies[i], nil
 		})
 	}

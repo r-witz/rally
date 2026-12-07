@@ -37,9 +37,8 @@ type rules struct {
 	unique                       func(v reflect.Value) bool
 	minProperties, maxProperties *int
 
-	expMinimum, expMaximum, expExclusiveMinimum, expExclusiveMaximum, expMultipleOf rawJSON
-	expMinLength, expMaxLength, expPattern, expMinItems, expMaxItems                rawJSON
-	expMinProperties, expMaxProperties                                              rawJSON
+	expMinLength, expMaxLength, expPattern, expMinItems, expMaxItems rawJSON
+	expMinProperties, expMaxProperties                               rawJSON
 }
 
 type enumRule struct {
@@ -291,14 +290,6 @@ func (r *rules) precompute() {
 		}
 		return rawJSON(strconv.Itoa(*v))
 	}
-	b := func(v *bound) rawJSON {
-		if v == nil {
-			return ""
-		}
-		return rawJSON(v.text)
-	}
-	r.expMinimum, r.expMaximum, r.expMultipleOf = b(r.minimum), b(r.maximum), b(r.multipleOf)
-	r.expExclusiveMinimum, r.expExclusiveMaximum = b(r.exclusiveMinimum), b(r.exclusiveMaximum)
 	r.expMinProperties, r.expMaxProperties = n(r.minProperties), n(r.maxProperties)
 	r.expMinLength, r.expMaxLength = n(r.minLength), n(r.maxLength)
 	r.expMinItems, r.expMaxItems = n(r.minItems), n(r.maxItems)
@@ -369,7 +360,8 @@ func newIntSetter[T int64 | uint64](t reflect.Type, r *rules) *intSetter[T] {
 	s := &intSetter[T]{signed: tlo.neg, lo: intOf[T](tlo), hi: intOf[T](thi)}
 	s.exLo, s.exHi = s.lo, s.hi
 	s.negLimit, s.posLimit = -uint64(s.lo), uint64(s.hi)
-	s.expMin, s.expMax = rawJSON(intText(s.lo)), rawJSON(intText(s.hi))
+	expMin, expMax := intBounds(t)
+	s.expMin, s.expMax = rawJSON(expMin), rawJSON(expMax)
 	if r == nil {
 		return s
 	}
@@ -382,35 +374,27 @@ func newIntSetter[T int64 | uint64](t reflect.Type, r *rules) *intSetter[T] {
 		return n
 	}
 	if r.minimum != nil {
-		s.lo, s.expLo = bound(r.minimum, true, false), r.expMinimum
+		s.lo, s.expLo = bound(r.minimum, true, false), rawJSON(r.minimum.text)
 	}
 	if r.maximum != nil {
-		s.hi, s.expHi = bound(r.maximum, false, false), r.expMaximum
+		s.hi, s.expHi = bound(r.maximum, false, false), rawJSON(r.maximum.text)
 	}
 	if r.exclusiveMinimum != nil {
-		s.exLo, s.expExLo = bound(r.exclusiveMinimum, true, true), r.expExclusiveMinimum
+		s.exLo, s.expExLo = bound(r.exclusiveMinimum, true, true), rawJSON(r.exclusiveMinimum.text)
 	}
 	if r.exclusiveMaximum != nil {
-		s.exHi, s.expExHi = bound(r.exclusiveMaximum, false, true), r.expExclusiveMaximum
+		s.exHi, s.expExHi = bound(r.exclusiveMaximum, false, true), rawJSON(r.exclusiveMaximum.text)
 	}
 	s.empty = s.empty || max(s.lo, s.exLo) > min(s.hi, s.exHi)
 	for _, e := range r.enum.nums {
-		n, _ := intAtLeast[T](e.dec, false, tlo, thi)
-		s.enum = append(s.enum, n)
+		s.enum = append(s.enum, intOf[T](e.dec))
 	}
 	s.expEnum = r.enum.exp
 	if r.multipleOf != nil {
 		s.step = r.multipleOf.dec.integerStep()
-		s.hasStep, s.expStep = true, r.expMultipleOf
+		s.hasStep, s.expStep = true, rawJSON(r.multipleOf.text)
 	}
 	return s
-}
-
-func intText[T int64 | uint64](n T) string {
-	if n < 0 {
-		return strconv.FormatInt(int64(n), 10)
-	}
-	return strconv.FormatUint(uint64(n), 10)
 }
 
 func (s *intSetter[T]) set(d *decodeState, num []byte, isInt bool, v reflect.Value) {
@@ -483,19 +467,19 @@ func (r *rules) checkFloat(d *decodeState, f float64, num []byte) {
 		return decimalOf(string(num)).cmp(b.dec)
 	}
 	if r.minimum != nil && compare(*r.minimum) < 0 {
-		d.addErr("minimum", r.expMinimum)
+		d.addErr("minimum", rawJSON(r.minimum.text))
 	}
 	if r.maximum != nil && compare(*r.maximum) > 0 {
-		d.addErr("maximum", r.expMaximum)
+		d.addErr("maximum", rawJSON(r.maximum.text))
 	}
 	if r.exclusiveMinimum != nil && compare(*r.exclusiveMinimum) <= 0 {
-		d.addErr("exclusiveMinimum", r.expExclusiveMinimum)
+		d.addErr("exclusiveMinimum", rawJSON(r.exclusiveMinimum.text))
 	}
 	if r.exclusiveMaximum != nil && compare(*r.exclusiveMaximum) >= 0 {
-		d.addErr("exclusiveMaximum", r.expExclusiveMaximum)
+		d.addErr("exclusiveMaximum", rawJSON(r.exclusiveMaximum.text))
 	}
 	if r.multipleOf != nil && !multipleOf(decimalOf(string(num)), r.multipleOf.dec) {
-		d.addErr("multipleOf", r.expMultipleOf)
+		d.addErr("multipleOf", rawJSON(r.multipleOf.text))
 	}
 	if r.enum.nums != nil && !slices.ContainsFunc(r.enum.nums, func(e bound) bool { return compare(e) == 0 }) {
 		d.addErr("enum", r.enum.exp)

@@ -70,8 +70,8 @@ func TestErrors(t *testing.T) {
 func TestPanics(t *testing.T) {
 	logs := captureLogs(t)
 	api := newAPI()
-	api.Route(http.MethodGet, "/handler", getHandler)
-	api.Route(http.MethodGet, "/abort", getAbort)
+	api.Group().Route(http.MethodGet, "/handler", getHandler)
+	api.Group().Route(http.MethodGet, "/abort", getAbort)
 
 	if w := do(api, "GET", "/handler", ""); w.Code != 500 || w.Body.String() != internalError {
 		t.Errorf("panic: %d %s", w.Code, w.Body.String())

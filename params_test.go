@@ -51,16 +51,16 @@ func problems(w *httptest.ResponseRecorder) []string {
 }
 
 type paramsInput struct {
-	ID     uuid.UUID  `path:"id"`
-	Limit  int        `query:"limit" default:"20" minimum:"1" maximum:"100"`
-	Size   uint8      `query:"size" maximum:"5" default:"0"`
-	Cursor *int       `query:"cursor"`
-	Tags   []string   `query:"tags" maxItems:"3" default:"x,y"`
-	Ex     []int      `query:"ex"`
-	Since  *time.Time `query:"since"`
-	Auth   string     `header:"x-auth"`
-	Flag   bool       `query:"flag" default:"false"`
-	pagination
+	ID         uuid.UUID  `path:"id"`
+	Limit      int        `query:"limit" default:"20" minimum:"1" maximum:"100"`
+	Size       uint8      `query:"size" maximum:"5" default:"0"`
+	Cursor     *int       `query:"cursor"`
+	Tags       []string   `query:"tags" maxItems:"3" default:"x,y"`
+	Ex         []int      `query:"ex"`
+	Since      *time.Time `query:"since"`
+	Auth       string     `header:"x-auth"`
+	Flag       bool       `query:"flag" default:"false"`
+	pagination `json:",omitempty"`
 }
 
 type paramsEcho struct {
@@ -78,7 +78,7 @@ type paramsEcho struct {
 
 func newParamsAPI() *API {
 	api := newAPI()
-	api.Route(http.MethodGet, "/items/{id}", getItemsById)
+	api.Group().Route(http.MethodGet, "/items/{id}", getItemsById)
 	return api
 }
 
@@ -125,8 +125,8 @@ func TestMalformedQueries(t *testing.T) {
 		t.Errorf("status %d\ngot  %q\nwant %q", w.Code, got, want)
 	}
 	api := newAPI()
-	api.Route(http.MethodGet, "/health", noop)
-	api.Route(http.MethodGet, "/me", getMe)
+	api.Group().Route(http.MethodGet, "/health", noop)
+	api.Group().Route(http.MethodGet, "/me", getMe)
 	if got := problems(do(api, http.MethodGet, "/health?verbose=true&api_key=k", "")); !slices.Equal(got, []string{
 		"query.verbose: additionalProperties", "query.api_key: additionalProperties",
 	}) {
@@ -168,7 +168,7 @@ func TestParamErrors(t *testing.T) {
 
 func TestParamErrorsCapped(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodPost, "/x", postX)
+	api.Group().Route(http.MethodPost, "/x", postX)
 	for _, body := range []string{`{"n":1}`, `{"n":"x"}`} {
 		w := do(api, http.MethodPost, "/x?ids="+strings.Repeat("x&ids=", 999)+"x", body)
 		var got problem
@@ -181,7 +181,7 @@ func TestParamErrorsCapped(t *testing.T) {
 
 func TestIntegerParameters(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodGet, "/x", getX2)
+	api.Group().Route(http.MethodGet, "/x", getX2)
 	for q, want := range map[string]string{
 		"i=-42&u=7&l=ab&l=cd":       `{"S":"-42 7 [ab cd]"}`,
 		"i=2.0&u=7e0":               `{"S":"2 7 []"}`,
@@ -276,7 +276,7 @@ type cookieEcho struct {
 
 func TestCookies(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodGet, "/me", getMe2)
+	api.Group().Route(http.MethodGet, "/me", getMe2)
 	for _, c := range []struct {
 		name   string
 		cookie []string
