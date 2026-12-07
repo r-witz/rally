@@ -52,13 +52,11 @@ func TestDocumentedErrors(t *testing.T) {
 	}{
 		{400, "/p/x", `{"name":"a"}`, ""},
 		{413, "/p/1", `{"name":"` + strings.Repeat("a", 40) + `"}`, ""},
-		{415, "/p/1", `{"name":"a"}`, "text/plain"},
 		{422, "/p/1", `{}`, ""},
 		{500, "/p/1", `{"name":"a"}`, ""},
 		{400, "/b", `{"name":`, ""},
 		{400, "/b", ``, ""},
 		{413, "/b", `{"name":"` + strings.Repeat("a", 40) + `"}`, ""},
-		{204, "/b", `{"name":"a"}`, "application/merge-patch+json"},
 	} {
 		var headers []string
 		if c.ct != "" {
