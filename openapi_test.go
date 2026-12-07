@@ -28,17 +28,8 @@ func TestOpenAPIDocumentation(t *testing.T) {
 	if codes := slices.Sorted(maps.Keys(op.Responses)); !slices.Equal(codes, []string{"200", "400", "404", "406", "500"}) {
 		t.Errorf("responses %v", codes)
 	}
-	private := api.Group().Use(Bearer(checkUser))
-	private.Route(http.MethodGet, "/b", noop)
-	b, err := api.OpenAPI()
-	if err != nil || !json.Valid(b) {
+	if b, err := api.OpenAPI(); err != nil || !json.Valid(b) {
 		t.Fatalf("invalid document: %v", err)
-	}
-	if !strings.Contains(string(b), `"security":[{"bearer":[]}]`) {
-		t.Error("scopes must be a list, even when empty")
-	}
-	if strings.Count(string(b), `"security"`) != 1 {
-		t.Errorf("a public route must not list security: %s", b)
 	}
 }
 

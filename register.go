@@ -120,7 +120,6 @@ type Route struct {
 
 type opInfo struct {
 	route, method, path, id string
-	user                    reflect.Type
 }
 
 type entry struct{ h http.Handler }
@@ -137,9 +136,6 @@ func (r *Route) Use(middlewares ...func(http.Handler) http.Handler) *Route {
 	h := r.op
 	for i := len(r.middlewares) - 1; i >= 0; i-- {
 		h = r.middlewares[i](h)
-		if _, ok := h.(authenticator); ok {
-			panic(fmt.Errorf("rally: %s: put rally.Bearer on a group, api.Group().Use(rally.Bearer(check)), so that the route can read the user", r.route))
-		}
 	}
 	r.entry.h = h
 	return r
@@ -237,18 +233,11 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 	info := &opInfo{route: route, method: method, path: path, id: id}
 	for i := len(middlewares) - 1; i >= 0; i-- {
 		h = middlewares[i](h)
-		if a, ok := h.(authenticator); ok && info.user == nil {
-			info.user = a.userType()
-		}
 	}
 
 	reg := c.registry
 	reg.claims = map[reflect.Type]typeUse{}
 	doc := &opDoc{OperationID: id, Summary: summary(id), Tags: tags(path), Responses: map[string]*response{}}
-	if info.user != nil {
-		doc.Security = []map[string][]string{{"bearer": {}}}
-		c.doc.Components.SecuritySchemes = map[string]*securityScheme{"bearer": {Type: "http", Scheme: "bearer"}}
-	}
 	p := &plan{maxBody: c.config.MaxBody}
 	p.compileInput(reg, info, doc, in)
 	p.compileOutput(reg, info, doc, out)
@@ -267,9 +256,6 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 	}
 	if p.hasBody {
 		rallyErrors = append(rallyErrors, http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity)
-	}
-	if info.user != nil {
-		rallyErrors = append(rallyErrors, http.StatusUnauthorized)
 	}
 	for _, code := range append(rallyErrors, http.StatusInternalServerError) {
 		r.documentError(code)

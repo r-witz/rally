@@ -18,17 +18,15 @@ const (
 	inQuery
 	inHeader
 	inCookie
-	inAuth
 )
 
-var inNames = [...]string{inPath: "path", inQuery: "query", inHeader: "header", inCookie: "cookie", inAuth: "auth"}
+var inNames = [...]string{inPath: "path", inQuery: "query", inHeader: "header", inCookie: "cookie"}
 
 var paramTags = [...][]string{
 	inPath:   slices.Concat([]string{"path"}, docTags, ruleTags),
 	inQuery:  slices.Concat([]string{"query", "default", "required"}, docTags, ruleTags),
 	inHeader: slices.Concat([]string{"header", "default", "required"}, docTags, ruleTags),
 	inCookie: slices.Concat([]string{"cookie", "default", "required"}, docTags, ruleTags),
-	inAuth:   {"auth"},
 }
 
 type paramBinder struct {
@@ -45,7 +43,7 @@ type paramBinder struct {
 }
 
 func paramLocation(f reflect.StructField) (in paramIn, name string) {
-	for in := inPath; in <= inAuth; in++ {
+	for in := inPath; in <= inCookie; in++ {
 		if v := f.Tag.Get(inNames[in]); v != "" {
 			name, opts, _ := strings.Cut(v, ",")
 			if opts != "" {
@@ -62,18 +60,6 @@ func newParamBinder(reg *registry, info *opInfo, f reflect.StructField, index []
 	where := fmt.Sprintf("%s parameter %q of %s", inNames[in], name, info.route)
 	if !f.IsExported() {
 		panic(fmt.Errorf("rally: %s is the unexported field %s, which rally cannot set: export it", where, f.Name))
-	}
-	if in == inAuth {
-		checkTags(where, f.Tag, paramTags[inAuth])
-		switch {
-		case name != "bearer":
-			panic(fmt.Errorf("rally: %s: the only auth is bearer, auth:\"bearer\"", where))
-		case info.user == nil:
-			panic(fmt.Errorf("rally: %s needs rally.Bearer on the route's group", where))
-		case f.Type != info.user:
-			panic(fmt.Errorf("rally: %s is a %s, but rally.Bearer gives a %s", where, f.Type, info.user))
-		}
-		return paramBinder{in: in, name: name, index: index}, nil
 	}
 	if in == inPath && !slices.Contains(pathParams(info.path), name) {
 		panic(fmt.Errorf("rally: %s is not in the path", where))
@@ -174,9 +160,6 @@ func (p *plan) bindParams(d *decodeState, r *http.Request, in reflect.Value) {
 			if present = len(v) == 1; present {
 				s = v[0]
 			}
-		case inAuth:
-			fieldByIndex(in, b.index).Set(reflect.ValueOf(r.Context().Value(userKey{})))
-			continue
 		case inCookie:
 			v := r.Header["Cookie"]
 			if len(v) > 1 {

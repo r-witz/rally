@@ -16,11 +16,6 @@ type server struct {
 	URL string `json:"url"`
 }
 
-type securityScheme struct {
-	Type   string `json:"type"`
-	Scheme string `json:"scheme"`
-}
-
 type document struct {
 	OpenAPI    string              `json:"openapi"`
 	Info       info                `json:"info"`
@@ -30,20 +25,18 @@ type document struct {
 }
 
 type components struct {
-	Schemas         map[string]*schema         `json:"schemas,omitempty"`
-	SecuritySchemes map[string]*securityScheme `json:"securitySchemes,omitempty"`
+	Schemas map[string]*schema `json:"schemas,omitempty"`
 }
 
 type opDoc struct {
-	OperationID string                `json:"operationId"`
-	Summary     string                `json:"summary,omitempty"`
-	Description string                `json:"description,omitempty"`
-	Tags        []string              `json:"tags,omitempty"`
-	Parameters  []*param              `json:"parameters,omitempty"`
-	RequestBody *requestBody          `json:"requestBody,omitempty"`
-	Responses   map[string]*response  `json:"responses"`
-	Deprecated  bool                  `json:"deprecated,omitempty"`
-	Security    []map[string][]string `json:"security,omitzero"`
+	OperationID string               `json:"operationId"`
+	Summary     string               `json:"summary,omitempty"`
+	Description string               `json:"description,omitempty"`
+	Tags        []string             `json:"tags,omitempty"`
+	Parameters  []*param             `json:"parameters,omitempty"`
+	RequestBody *requestBody         `json:"requestBody,omitempty"`
+	Responses   map[string]*response `json:"responses"`
+	Deprecated  bool                 `json:"deprecated,omitempty"`
 }
 
 type pathItem map[string]*opDoc

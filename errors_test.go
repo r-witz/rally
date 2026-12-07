@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -77,75 +75,6 @@ func TestErrors(t *testing.T) {
 		if (c.logged == "") != (logs.Len() == 0) || !strings.Contains(logs.String(), c.logged) {
 			t.Errorf("%s with token %q: logs %q, want the cause %q and only for a 500", c.target, c.token, logs.String(), c.logged)
 		}
-	}
-}
-
-type account struct{ Name string }
-
-func TestBearer(t *testing.T) {
-	errDown := Error(503, "token store down")
-	api := newAPI()
-	api.Route(http.MethodGet, "/public", noop)
-	private := api.Group().Use(Bearer(func(ctx context.Context, token string) (account, error) {
-		switch token {
-		case "ada":
-			return account{"Ada"}, nil
-		case "down":
-			return account{}, errDown
-		}
-		return account{}, errors.New("unknown")
-	})).Errors(errDown)
-	private.Route(http.MethodGet, "/me", func(ctx context.Context, in struct {
-		Me account `auth:"bearer"`
-	}) (struct {
-		Name string `json:"name"`
-	}, error) {
-		return struct {
-			Name string `json:"name"`
-		}{in.Me.Name}, nil
-	})
-	private.Route(http.MethodDelete, "/me", noop)
-	for _, c := range []struct {
-		auth          []string
-		status        int
-		body, wwwAuth string
-	}{
-		{nil, 401, `{"title":"Unauthorized","status":401,"detail":"missing bearer token"}`, "Bearer"},
-		{[]string{"Basic YWRhOg=="}, 401, `{"title":"Unauthorized","status":401,"detail":"missing bearer token"}`, "Bearer"},
-		{[]string{"Bearer"}, 401, `{"title":"Unauthorized","status":401,"detail":"missing bearer token"}`, "Bearer"},
-		{[]string{"Bearer ada", "Bearer ada"}, 401, `{"title":"Unauthorized","status":401,"detail":"missing bearer token"}`, "Bearer"},
-		{[]string{"Bearer eve"}, 401, `{"title":"Unauthorized","status":401,"detail":"invalid bearer token"}`, `Bearer error="invalid_token"`},
-		{[]string{"Bearer down"}, 503, `{"title":"Service Unavailable","status":503,"detail":"token store down"}`, ""},
-		{[]string{"Bearer ada"}, 200, `{"name":"Ada"}`, ""},
-		{[]string{"bearer  ada"}, 200, `{"name":"Ada"}`, ""},
-	} {
-		r := httptest.NewRequest(http.MethodGet, "/me", nil)
-		r.Header["Authorization"] = c.auth
-		w := httptest.NewRecorder()
-		api.ServeHTTP(w, r)
-		if w.Code != c.status || w.Body.String() != c.body || w.Header().Get("WWW-Authenticate") != c.wwwAuth {
-			t.Errorf("%q: %d %v %s", c.auth, w.Code, w.Header(), w.Body.String())
-		}
-	}
-	if w := do(api, http.MethodGet, "/public", ""); w.Code != http.StatusNoContent {
-		t.Errorf("public: %d", w.Code)
-	}
-	doc := docOf(api)
-	me := doc.Paths["/me"]["get"]
-	if !slices.Equal(slices.Collect(func(yield func(string) bool) {
-		for _, s := range me.Security {
-			for k := range s {
-				yield(k)
-			}
-		}
-	}), []string{"bearer"}) || me.Responses["401"] == nil || me.Responses["503"] == nil || me.RequestBody != nil || len(me.Parameters) != 0 {
-		t.Errorf("GET /me: %+v", me)
-	}
-	if pub := doc.Paths["/public"]["get"]; pub.Security != nil || pub.Responses["401"] != nil {
-		t.Errorf("GET /public: %+v", pub)
-	}
-	if s := doc.Components.SecuritySchemes["bearer"]; s == nil || s.Type != "http" || s.Scheme != "bearer" {
-		t.Errorf("security schemes: %+v", doc.Components.SecuritySchemes)
 	}
 }
 
