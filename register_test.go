@@ -78,7 +78,7 @@ func TestDocumentedErrors(t *testing.T) {
 			t.Errorf("%s %s: status %d, want %d", c.target, c.body, w.Code, c.code)
 		}
 	}
-	if got := problems(do(mux, http.MethodPost, "/b", `{"name":`)); !slices.Equal(got, []string{"body: syntax: invalid JSON: unexpected end of JSON input at offset 8"}) {
+	if got := problems(do(mux, http.MethodPost, "/b", `{"name":`)); !slices.Equal(got, []string{"body: syntax"}) {
 		t.Errorf("malformed body: %q", got)
 	}
 }

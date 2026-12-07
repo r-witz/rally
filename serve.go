@@ -140,7 +140,7 @@ func (p *plan) readBody(d *decodeState, r *http.Request, in reflect.Value) *prob
 		return errUnsupportedMediaType
 	}
 	if err := d.decode(p.bodyDec, buf, in, "body"); err != nil {
-		d.errs = append(d.errs, errorDetail{Detail: err.Error(), Code: "syntax", In: "body"})
+		d.errs = append(d.errs, errorDetail{Code: "syntax", In: "body"})
 		return errMalformedJSON
 	}
 	return nil

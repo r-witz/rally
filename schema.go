@@ -76,6 +76,9 @@ func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embed
 }
 
 func (r *registry) schema(t reflect.Type, hint string) *schema {
+	if t == rawJSONType {
+		return &schema{}
+	}
 	switch kindOf(t) {
 	case kindText:
 		switch t {

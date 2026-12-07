@@ -35,9 +35,19 @@ func do(h http.Handler, method, target, body string, headers ...string) *httptes
 }
 
 func problems(w *httptest.ResponseRecorder) []string {
-	var m problem
+	var m struct {
+		Errors []struct {
+			errorDetail
+			Expected json.RawMessage `json:"expected"`
+		}
+	}
 	_ = json.Unmarshal(w.Body.Bytes(), &m)
-	return describe(m.Errors)
+	errs := make([]errorDetail, len(m.Errors))
+	for i, e := range m.Errors {
+		errs[i] = e.errorDetail
+		errs[i].Expected = rawJSON(e.Expected)
+	}
+	return describe(errs)
 }
 
 type paramsInput struct {
@@ -104,14 +114,14 @@ func TestMalformedQueries(t *testing.T) {
 	w := do(newParamsAPI(), http.MethodGet, "/items/123e4567-e89b-12d3-a456-426614174000?cursor=%zz&page=2;x=1&limit=5&limit=6&ex=1&x%2Dy=1&size=%ff&flag=1&%zz&since=",
 		"", "X-Auth", "secret")
 	want := []string{
-		"query.cursor: syntax: invalid percent-encoding in query string",
-		"query.limit: duplicate: repeated query parameter",
-		"query.x-y: additionalProperties: unknown query parameter",
-		"query.size: syntax: invalid UTF-8 in query string",
-		"query: syntax: invalid percent-encoding in query string",
-		"query.since: format: expected string to be RFC 3339 date-time",
-		"query.flag: type: invalid boolean",
-		"query.page: type: invalid integer",
+		"query.cursor: syntax",
+		"query.limit: duplicate",
+		"query.x-y: additionalProperties",
+		"query.size: syntax",
+		"query: syntax",
+		"query.since: format date-time",
+		"query.flag: type boolean",
+		"query.page: type integer",
 	}
 	if got := problems(w); w.Code != http.StatusBadRequest || !slices.Equal(got, want) {
 		t.Errorf("status %d\ngot  %q\nwant %q", w.Code, got, want)
@@ -124,7 +134,7 @@ func TestMalformedQueries(t *testing.T) {
 		return struct{}{}, nil
 	})
 	if got := problems(do(api, http.MethodGet, "/health?verbose=true&api_key=k", "")); !slices.Equal(got, []string{
-		"query.verbose: additionalProperties: unknown query parameter", "query.api_key: additionalProperties: unknown query parameter",
+		"query.verbose: additionalProperties", "query.api_key: additionalProperties",
 	}) {
 		t.Errorf("operation without parameters: %q", got)
 	}
@@ -132,7 +142,7 @@ func TestMalformedQueries(t *testing.T) {
 	req.Header["X-Id"] = []string{"a", "b"}
 	w = httptest.NewRecorder()
 	api.ServeHTTP(w, req)
-	if got := problems(w); w.Code != http.StatusBadRequest || !slices.Equal(got, []string{"header.X-Id: duplicate: repeated header"}) {
+	if got := problems(w); w.Code != http.StatusBadRequest || !slices.Equal(got, []string{"header.X-Id: duplicate"}) {
 		t.Errorf("repeated header: %d %q", w.Code, got)
 	}
 	req = httptest.NewRequest(http.MethodGet, "/me", nil)
@@ -147,15 +157,15 @@ func TestMalformedQueries(t *testing.T) {
 func TestParamErrors(t *testing.T) {
 	w := do(newParamsAPI(), http.MethodGet, "/items/nope?limit=0&size=9&cursor=x&tags=a&tags=b&tags=c&tags=d&since=yesterday&flag=maybe", "")
 	want := []string{
-		"path.id: format: expected string to be a UUID",
-		"query.limit: minimum: expected number >= 1",
-		"query.size: maximum: expected number <= 5",
-		"query.cursor: type: invalid integer",
-		"query.tags: maxItems: expected array length <= 3",
-		"query.ex: required: required query parameter is missing",
-		"query.since: format: expected string to be RFC 3339 date-time",
-		"header.x-auth: required: required header parameter is missing",
-		"query.flag: type: invalid boolean",
+		"path.id: format uuid",
+		"query.limit: minimum 1",
+		"query.size: maximum 5",
+		"query.cursor: type integer",
+		"query.tags: maxItems 3",
+		"query.ex: required",
+		"query.since: format date-time",
+		"header.x-auth: required",
+		"query.flag: type boolean",
 	}
 	if got := problems(w); w.Code != http.StatusBadRequest || !slices.Equal(got, want) {
 		t.Errorf("status %d\ngot  %q\nwant %q", w.Code, got, want)
@@ -202,8 +212,8 @@ func TestIntegerParameters(t *testing.T) {
 		}
 	}
 	want := []string{
-		"query.i: type: invalid integer", "query.u: type: invalid integer", "query.l: minLength: expected length >= 2",
-		"query.l: maxItems: expected array length <= 2",
+		"query.i: type integer", "query.u: type integer", "query.l: minLength 2",
+		"query.l: maxItems 2",
 	}
 	if got := problems(do(api, http.MethodGet, "/x?i=007&u=%2B5&l=a&l=bc&l=d&l=e&l=f", "")); !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
@@ -299,12 +309,12 @@ func TestCookies(t *testing.T) {
 		{"others ignored, no percent-decoding", []string{"other=x y; session=a%20;theme=dark ; n=3"}, `{"Session":"a%20","Theme":"dark","N":3}`},
 		{"quotes kept", []string{`session="abc"`}, `{"Session":"\"abc\"","Theme":"light","N":null}`},
 		{"empty value", []string{"session="}, `{"Session":"","Theme":"light","N":null}`},
-		{"sent twice", []string{"session=a; theme=dark; session=b"}, "cookie.session: duplicate: cookie sent more than once"},
-		{"two Cookie fields", []string{"session=a", "theme=dark"}, "cookie.session: duplicate: repeated Cookie header|cookie.theme: duplicate: repeated Cookie header|cookie.n: duplicate: repeated Cookie header"},
-		{"comma", []string{"session=a,b"}, "cookie.session: syntax: invalid cookie value"},
-		{"unbalanced quote", []string{`session="abc`}, "cookie.session: syntax: invalid cookie value"},
-		{"missing", nil, "cookie.session: required: required cookie parameter is missing"},
-		{"rules", []string{"session=abcdef; theme=blue; n=x"}, "cookie.session: maxLength: expected length <= 5|cookie.theme: enum: expected value to be one of \"light, dark\"|cookie.n: type: invalid integer"},
+		{"sent twice", []string{"session=a; theme=dark; session=b"}, "cookie.session: duplicate"},
+		{"two Cookie fields", []string{"session=a", "theme=dark"}, "cookie.session: duplicate|cookie.theme: duplicate|cookie.n: duplicate"},
+		{"comma", []string{"session=a,b"}, "cookie.session: syntax"},
+		{"unbalanced quote", []string{`session="abc`}, "cookie.session: syntax"},
+		{"missing", nil, "cookie.session: required"},
+		{"rules", []string{"session=abcdef; theme=blue; n=x"}, "cookie.session: maxLength 5|cookie.theme: enum [\"light\",\"dark\"]|cookie.n: type integer"},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/me", nil)
 		if c.cookie != nil {
