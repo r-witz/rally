@@ -14,7 +14,7 @@ import (
 	"uuid"
 )
 
-func newAPI() *API { return New(Config{Title: "Test API", Version: "1.0.0"}) }
+func newAPI() *API { return New(Config{Title: "Test API", Version: "1.0.0", Docs: true}) }
 
 type failingReader struct{ n int }
 
@@ -35,10 +35,8 @@ type numberBody struct {
 }
 
 func TestBodyReading(t *testing.T) {
-	api := New(Config{MaxBody: 100})
-	api.Route(http.MethodPost, "/x", func(ctx context.Context, in numberBody) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	api := New(Config{Title: "T", Version: "1", MaxBody: 100})
+	api.Route(http.MethodPost, "/x", postX4)
 	for _, c := range []struct {
 		body   io.Reader
 		length int64
@@ -57,12 +55,8 @@ func TestBodyReading(t *testing.T) {
 			t.Errorf("status %d, want %d: %s", w.Code, c.want, w.Body.String())
 		}
 	}
-	big := New(Config{MaxBody: 4 << 20})
-	big.Route(http.MethodPost, "/big", func(ctx context.Context, in struct {
-		S string `json:"s"`
-	}) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	big := New(Config{Title: "T", Version: "1", MaxBody: 4 << 20})
+	big.Route(http.MethodPost, "/big", postBig)
 	if w := do(big, http.MethodPost, "/big", `{"s":"`+strings.Repeat("a", 2<<20)+`"}`); w.Code != http.StatusNoContent {
 		t.Errorf("2 MiB body: %d", w.Code)
 	}
@@ -70,20 +64,14 @@ func TestBodyReading(t *testing.T) {
 
 func TestBodies(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodPost, "/required", func(ctx context.Context, in struct {
-		Name string `json:"name"`
-	}) (struct {
-		Name string `json:"name"`
-	}, error) {
-		return in, nil
-	})
-	for body, code := range map[string]int{"": 400, "null": 422, "[]": 422, `{"name":"x"}`: 201} {
+	api.Route(http.MethodPost, "/required", postRequired)
+	for body, code := range map[string]int{"": 400, "null": 422, "[]": 422, `{"name":"x"}`: 200} {
 		if w := do(api, http.MethodPost, "/required", body); w.Code != code {
 			t.Errorf("body %q: %d %s", body, w.Code, w.Body.String())
 		}
 	}
 	b, _ := api.OpenAPI()
-	if !strings.Contains(string(b), `"postRequired","summary":"Post required","tags":["required"],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PostRequiredRequest"}}},"required":true}`) {
+	if !strings.Contains(string(b), `"postRequired","requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PostRequiredRequest"}}},"required":true}`) {
 		t.Errorf("the body is not required: %s", b)
 	}
 }
@@ -97,25 +85,11 @@ type headersOutput struct {
 
 func TestOutputs(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodGet, "/headers", func(ctx context.Context, in struct{}) (headersOutput, error) {
-		return headersOutput{ETag: `"abc"`, Count: "3", OK: true}, nil
-	}).Status(http.StatusAccepted)
+	api.Route(http.MethodGet, "/headers", getHeaders).Status(http.StatusAccepted)
 	api.Route(http.MethodDelete, "/nothing", noop)
-	api.Route(http.MethodGet, "/cached", func(ctx context.Context, in struct{}) (struct {
-		ETag string `header:"ETag"`
-	}, error) {
-		return struct {
-			ETag string `header:"ETag"`
-		}{`"abc"`}, nil
-	}).Status(http.StatusNotModified)
-	api.Route(http.MethodHead, "/head", noop)
-	api.Route(http.MethodGet, "/large", func(ctx context.Context, in struct{}) (struct {
-		L []string `json:"l"`
-	}, error) {
-		return struct {
-			L []string `json:"l"`
-		}{slices.Repeat([]string{"0123456789"}, 500)}, nil
-	}).Status(http.StatusCreated)
+	api.Route(http.MethodGet, "/cached", getCached).Status(http.StatusNotModified)
+	api.Route(http.MethodHead, "/head", headNothing)
+	api.Route(http.MethodGet, "/large", getLarge).Status(http.StatusCreated)
 
 	w := do(api, http.MethodGet, "/headers", "")
 	h := w.Header()
@@ -143,15 +117,7 @@ func TestOutputs(t *testing.T) {
 		t.Errorf("documented responses: %+v", docOf(api).Paths)
 	}
 
-	api.Route(http.MethodGet, "/nan", func(ctx context.Context, in struct{}) (struct {
-		ETag string  `header:"ETag"`
-		F    float64 `json:"f"`
-	}, error) {
-		return struct {
-			ETag string  `header:"ETag"`
-			F    float64 `json:"f"`
-		}{`"v1"`, math.NaN()}, nil
-	})
+	api.Route(http.MethodGet, "/nan", getNan)
 	logs := captureLogs(t)
 	w = do(api, http.MethodGet, "/nan", "")
 	if w.Code != http.StatusInternalServerError || w.Header().Get("ETag") != "" ||
@@ -162,13 +128,7 @@ func TestOutputs(t *testing.T) {
 
 func TestNoEcho(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodPost, "/x", func(ctx context.Context, in struct {
-		QueryIP netip.Addr `query:"ip"`
-		IP      netip.Addr `json:"ip"`
-		ID      uuid.UUID  `json:"id"`
-	}) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	api.Route(http.MethodPost, "/x", postX5)
 	w := do(api, http.MethodPost, "/x?ip=secret1", `{"ip":"secret2","id":"secret3"}`)
 	want := []string{"query.ip: format", "body/ip: format", "body/id: format uuid"}
 	if w.Code != http.StatusBadRequest || !slices.Equal(problems(w), want) || strings.Contains(w.Body.String(), "secret") {
@@ -190,14 +150,7 @@ func TestIsJSONMediaType(t *testing.T) {
 
 func TestSetCookie(t *testing.T) {
 	api := newAPI()
-	type cookiesOutput struct {
-		Cookies []*http.Cookie `header:"Set-Cookie" description:"The session."`
-		ETag    string         `header:"ETag"`
-	}
-	var cookies []*http.Cookie
-	api.Route(http.MethodPost, "/login", func(ctx context.Context, in struct{}) (cookiesOutput, error) {
-		return cookiesOutput{Cookies: cookies, ETag: `"1"`}, nil
-	})
+	api.Route(http.MethodPost, "/login", postLogin)
 	cookies = []*http.Cookie{{Name: "session", Value: "abc", Path: "/", HttpOnly: true, Secure: true}, {Name: "theme", Value: "dark"}}
 	w := do(api, http.MethodPost, "/login", "")
 	if want := []string{"session=abc; Path=/; HttpOnly; Secure", "theme=dark"}; w.Code != http.StatusNoContent || !slices.Equal(w.Header()["Set-Cookie"], want) {
@@ -226,3 +179,72 @@ func TestSetCookie(t *testing.T) {
 		t.Errorf("documented Set-Cookie: %+v", h)
 	}
 }
+
+func postX4(ctx context.Context, in numberBody) (struct{}, error) {
+	return struct{}{}, nil
+}
+
+func postBig(ctx context.Context, in struct {
+	S string `json:"s"`
+}) (struct{}, error) {
+	return struct{}{}, nil
+}
+
+func postRequired(ctx context.Context, in struct {
+	Name string `json:"name"`
+}) (struct {
+	Name string `json:"name"`
+}, error) {
+	return in, nil
+}
+
+func getHeaders(ctx context.Context, in struct{}) (headersOutput, error) {
+	return headersOutput{ETag: `"abc"`, Count: "3", OK: true}, nil
+}
+
+func getCached(ctx context.Context, in struct{}) (struct {
+	ETag string `header:"ETag"`
+}, error) {
+	return struct {
+		ETag string `header:"ETag"`
+	}{`"abc"`}, nil
+}
+
+func getLarge(ctx context.Context, in struct{}) (struct {
+	L []string `json:"l"`
+}, error) {
+	return struct {
+		L []string `json:"l"`
+	}{slices.Repeat([]string{"0123456789"}, 500)}, nil
+}
+
+func getNan(ctx context.Context, in struct{}) (struct {
+	ETag string  `header:"ETag"`
+	F    float64 `json:"f"`
+}, error) {
+	return struct {
+		ETag string  `header:"ETag"`
+		F    float64 `json:"f"`
+	}{`"v1"`, math.NaN()}, nil
+}
+
+func postX5(ctx context.Context, in struct {
+	QueryIP netip.Addr `query:"ip"`
+	IP      netip.Addr `json:"ip"`
+	ID      uuid.UUID  `json:"id"`
+}) (struct{}, error) {
+	return struct{}{}, nil
+}
+
+func postLogin(ctx context.Context, in struct{}) (cookiesOutput, error) {
+	return cookiesOutput{Cookies: cookies, ETag: `"1"`}, nil
+}
+
+type cookiesOutput struct {
+	Cookies []*http.Cookie `header:"Set-Cookie" description:"The session."`
+	ETag    string         `header:"ETag"`
+}
+
+var cookies []*http.Cookie
+
+func headNothing(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }

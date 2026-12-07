@@ -25,6 +25,7 @@
 //		http.ListenAndServe(":8888", api)
 //	}
 //
-// The document is served at /openapi.json (with a reference UI at /docs) and
-// is available as API.OpenAPI, e.g. to check it into the repository.
+// With Config.Docs, the document is served at /openapi.json (with a reference
+// UI at /docs). It is always available as API.OpenAPI, e.g. to check it into
+// the repository.
 package rally

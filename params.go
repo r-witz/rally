@@ -24,9 +24,9 @@ var inNames = [...]string{inPath: "path", inQuery: "query", inHeader: "header", 
 
 var paramTags = [...][]string{
 	inPath:   slices.Concat([]string{"path"}, docTags, ruleTags),
-	inQuery:  slices.Concat([]string{"query", "default", "required"}, docTags, ruleTags),
-	inHeader: slices.Concat([]string{"header", "default", "required"}, docTags, ruleTags),
-	inCookie: slices.Concat([]string{"cookie", "default", "required"}, docTags, ruleTags),
+	inQuery:  slices.Concat([]string{"query", "default"}, docTags, ruleTags),
+	inHeader: slices.Concat([]string{"header", "default"}, docTags, ruleTags),
+	inCookie: slices.Concat([]string{"cookie", "default"}, docTags, ruleTags),
 }
 
 type paramBinder struct {
@@ -64,12 +64,7 @@ func newParamBinder(reg *registry, info *opInfo, f reflect.StructField, index []
 		panic(fmt.Errorf("rally: %s is not in the path", where))
 	}
 	rules, items := parseRules(where, f.Tag, f.Type, paramTags[in])
-	b := paramBinder{
-		in:       in,
-		name:     name,
-		index:    index,
-		required: in == inPath || f.Tag.Get("required") == "true",
-	}
+	b := paramBinder{in: in, name: name, index: index}
 	if in == inHeader {
 		b.key = checkHeaderName(name, where)
 		if field, ok := movedHeaders[b.key]; ok {
@@ -93,12 +88,10 @@ func newParamBinder(reg *registry, info *opInfo, f reflect.StructField, index []
 	} else {
 		b.one = paramSetter(where, t, rules)
 	}
-	if def, ok := f.Tag.Lookup("default"); ok {
-		if b.required {
-			panic(fmt.Errorf("rally: the default of %s can never apply: the parameter is required", where))
-		}
-		b.def, b.hasDef = def, true
-		s.Default = b.staticValue(t, where, "default", def)
+	b.def, b.hasDef = f.Tag.Lookup("default")
+	b.required = in == inPath || !b.hasDef && kindOf(t) != kindPointer
+	if b.hasDef {
+		s.Default = b.staticValue(t, where, "default", b.def)
 	}
 	if example, ok := f.Tag.Lookup("example"); ok {
 		s.Examples = []any{b.staticValue(t, where, "example", example)}
