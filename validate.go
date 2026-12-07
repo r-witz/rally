@@ -37,19 +37,17 @@ type rules struct {
 	unique                       func(v reflect.Value) bool
 	minProperties, maxProperties *int
 
-	msgMinimum, msgMaximum, msgExclusiveMinimum, msgExclusiveMaximum, msgMultipleOf string
-	msgMinLength, msgMaxLength, msgPattern, msgMinItems, msgMaxItems                string
-	msgMinProperties, msgMaxProperties                                              string
+	expMinimum, expMaximum, expExclusiveMinimum, expExclusiveMaximum, expMultipleOf rawJSON
+	expMinLength, expMaxLength, expPattern, expMinItems, expMaxItems                rawJSON
+	expMinProperties, expMaxProperties                                              rawJSON
 }
 
 type enumRule struct {
 	values []any
 	strs   []string
 	nums   []bound
-	msg    string
+	exp    rawJSON
 }
-
-const msgUniqueItems = "expected array items to be unique"
 
 func stringRules(r *rules) *rules {
 	if r != nil && (r.minLength != nil || r.maxLength != nil || r.compiled != nil || r.enum.strs != nil) {
@@ -142,7 +140,7 @@ func parseRules(where string, tag reflect.StructTag, t reflect.Type, allowed []s
 			panic(fmt.Errorf("rally: invalid pattern %q on %s: %v", p, where, err))
 		}
 		s.pattern, s.compiled = p, compiled
-		s.msgPattern = "expected string to match pattern " + p
+		s.expPattern = rawJSON(appendString(nil, p))
 	}
 	if e, ok := tag.Lookup("enum"); ok {
 		for v := range strings.SplitSeq(e, ",") {
@@ -287,39 +285,36 @@ func (r *rules) orNil() *rules {
 }
 
 func (r *rules) precompute() {
-	i := func(format string, v *int) string {
+	n := func(v *int) rawJSON {
 		if v == nil {
 			return ""
 		}
-		return fmt.Sprintf(format, *v)
+		return rawJSON(strconv.Itoa(*v))
 	}
-	if r.minimum != nil {
-		r.msgMinimum = "expected number >= " + r.minimum.text
-	}
-	if r.maximum != nil {
-		r.msgMaximum = "expected number <= " + r.maximum.text
-	}
-	if r.exclusiveMinimum != nil {
-		r.msgExclusiveMinimum = "expected number > " + r.exclusiveMinimum.text
-	}
-	if r.exclusiveMaximum != nil {
-		r.msgExclusiveMaximum = "expected number < " + r.exclusiveMaximum.text
-	}
-	if r.multipleOf != nil {
-		r.msgMultipleOf = "expected number to be a multiple of " + r.multipleOf.text
-	}
-	r.msgMinProperties = i("expected object to have >= %d properties", r.minProperties)
-	r.msgMaxProperties = i("expected object to have <= %d properties", r.maxProperties)
-	r.msgMinLength = i("expected length >= %d", r.minLength)
-	r.msgMaxLength = i("expected length <= %d", r.maxLength)
-	r.msgMinItems = i("expected array length >= %d", r.minItems)
-	r.msgMaxItems = i("expected array length <= %d", r.maxItems)
-	if len(r.enum.values) > 0 {
-		parts := make([]string, len(r.enum.values))
-		for i, v := range r.enum.values {
-			parts[i] = fmt.Sprint(v)
+	b := func(v *bound) rawJSON {
+		if v == nil {
+			return ""
 		}
-		r.enum.msg = `expected value to be one of "` + strings.Join(parts, ", ") + `"`
+		return rawJSON(v.text)
+	}
+	r.expMinimum, r.expMaximum, r.expMultipleOf = b(r.minimum), b(r.maximum), b(r.multipleOf)
+	r.expExclusiveMinimum, r.expExclusiveMaximum = b(r.exclusiveMinimum), b(r.exclusiveMaximum)
+	r.expMinProperties, r.expMaxProperties = n(r.minProperties), n(r.maxProperties)
+	r.expMinLength, r.expMaxLength = n(r.minLength), n(r.maxLength)
+	r.expMinItems, r.expMaxItems = n(r.minItems), n(r.maxItems)
+	if len(r.enum.values) > 0 {
+		e := []byte{'['}
+		for i, v := range r.enum.values {
+			if i > 0 {
+				e = append(e, ',')
+			}
+			if s, ok := v.(string); ok {
+				e = appendString(e, s)
+			} else {
+				e = append(e, v.(json.Number)...)
+			}
+		}
+		r.enum.exp = rawJSON(append(e, ']'))
 	}
 }
 
@@ -357,16 +352,16 @@ func integerValue(num []byte, isInt bool) (mag uint64, neg, integral, fits bool)
 type intSetter[T int64 | uint64] struct {
 	signed             bool
 	negLimit, posLimit uint64
-	msgMin, msgMax     string
+	expMin, expMax     rawJSON
 	lo, hi, exLo, exHi T
-	msgLo, msgHi       string
-	msgExLo, msgExHi   string
+	expLo, expHi       rawJSON
+	expExLo, expExHi   rawJSON
 	empty              bool
 	step               uint64
 	hasStep            bool
-	msgStep            string
+	expStep            rawJSON
 	enum               []T
-	msgEnum            string
+	expEnum            rawJSON
 }
 
 func newIntSetter[T int64 | uint64](t reflect.Type, r *rules) *intSetter[T] {
@@ -374,7 +369,7 @@ func newIntSetter[T int64 | uint64](t reflect.Type, r *rules) *intSetter[T] {
 	s := &intSetter[T]{signed: tlo.neg, lo: intOf[T](tlo), hi: intOf[T](thi)}
 	s.exLo, s.exHi = s.lo, s.hi
 	s.negLimit, s.posLimit = -uint64(s.lo), uint64(s.hi)
-	s.msgMin, s.msgMax = "expected number >= "+intText(s.lo), "expected number <= "+intText(s.hi)
+	s.expMin, s.expMax = rawJSON(intText(s.lo)), rawJSON(intText(s.hi))
 	if r == nil {
 		return s
 	}
@@ -387,26 +382,26 @@ func newIntSetter[T int64 | uint64](t reflect.Type, r *rules) *intSetter[T] {
 		return n
 	}
 	if r.minimum != nil {
-		s.lo, s.msgLo = bound(r.minimum, true, false), r.msgMinimum
+		s.lo, s.expLo = bound(r.minimum, true, false), r.expMinimum
 	}
 	if r.maximum != nil {
-		s.hi, s.msgHi = bound(r.maximum, false, false), r.msgMaximum
+		s.hi, s.expHi = bound(r.maximum, false, false), r.expMaximum
 	}
 	if r.exclusiveMinimum != nil {
-		s.exLo, s.msgExLo = bound(r.exclusiveMinimum, true, true), r.msgExclusiveMinimum
+		s.exLo, s.expExLo = bound(r.exclusiveMinimum, true, true), r.expExclusiveMinimum
 	}
 	if r.exclusiveMaximum != nil {
-		s.exHi, s.msgExHi = bound(r.exclusiveMaximum, false, true), r.msgExclusiveMaximum
+		s.exHi, s.expExHi = bound(r.exclusiveMaximum, false, true), r.expExclusiveMaximum
 	}
 	s.empty = s.empty || max(s.lo, s.exLo) > min(s.hi, s.exHi)
 	for _, e := range r.enum.nums {
 		n, _ := intAtLeast[T](e.dec, false, tlo, thi)
 		s.enum = append(s.enum, n)
 	}
-	s.msgEnum = r.enum.msg
+	s.expEnum = r.enum.exp
 	if r.multipleOf != nil {
 		s.step = r.multipleOf.dec.integerStep()
-		s.hasStep, s.msgStep = true, r.msgMultipleOf
+		s.hasStep, s.expStep = true, r.expMultipleOf
 	}
 	return s
 }
@@ -422,13 +417,13 @@ func (s *intSetter[T]) set(d *decodeState, num []byte, isInt bool, v reflect.Val
 	mag, neg, integral, fits := integerValue(num, isInt)
 	switch {
 	case !integral:
-		d.addErr("type", "expected integer")
+		d.addErr("type", `"integer"`)
 		return
 	case neg && (!fits || mag > s.negLimit):
-		d.addErr("minimum", s.msgMin)
+		d.addErr("minimum", s.expMin)
 		return
 	case !neg && (!fits || mag > s.posLimit):
-		d.addErr("maximum", s.msgMax)
+		d.addErr("maximum", s.expMax)
 		return
 	}
 	n := T(mag)
@@ -441,22 +436,22 @@ func (s *intSetter[T]) set(d *decodeState, num []byte, isInt bool, v reflect.Val
 		v.SetUint(uint64(n))
 	}
 	if n < s.lo {
-		d.addErr("minimum", s.msgLo)
+		d.addErr("minimum", s.expLo)
 	}
 	if n > s.hi {
-		d.addErr("maximum", s.msgHi)
+		d.addErr("maximum", s.expHi)
 	}
 	if n < s.exLo {
-		d.addErr("exclusiveMinimum", s.msgExLo)
+		d.addErr("exclusiveMinimum", s.expExLo)
 	}
 	if n > s.exHi {
-		d.addErr("exclusiveMaximum", s.msgExHi)
+		d.addErr("exclusiveMaximum", s.expExHi)
 	}
 	if s.hasStep && (s.step == 0 && mag != 0 || s.step != 0 && mag%s.step != 0) {
-		d.addErr("multipleOf", s.msgStep)
+		d.addErr("multipleOf", s.expStep)
 	}
 	if s.enum != nil && !slices.Contains(s.enum, n) {
-		d.addErr("enum", s.msgEnum)
+		d.addErr("enum", s.expEnum)
 	}
 }
 
@@ -488,42 +483,42 @@ func (r *rules) checkFloat(d *decodeState, f float64, num []byte) {
 		return decimalOf(string(num)).cmp(b.dec)
 	}
 	if r.minimum != nil && compare(*r.minimum) < 0 {
-		d.addErr("minimum", r.msgMinimum)
+		d.addErr("minimum", r.expMinimum)
 	}
 	if r.maximum != nil && compare(*r.maximum) > 0 {
-		d.addErr("maximum", r.msgMaximum)
+		d.addErr("maximum", r.expMaximum)
 	}
 	if r.exclusiveMinimum != nil && compare(*r.exclusiveMinimum) <= 0 {
-		d.addErr("exclusiveMinimum", r.msgExclusiveMinimum)
+		d.addErr("exclusiveMinimum", r.expExclusiveMinimum)
 	}
 	if r.exclusiveMaximum != nil && compare(*r.exclusiveMaximum) >= 0 {
-		d.addErr("exclusiveMaximum", r.msgExclusiveMaximum)
+		d.addErr("exclusiveMaximum", r.expExclusiveMaximum)
 	}
 	if r.multipleOf != nil && !multipleOf(decimalOf(string(num)), r.multipleOf.dec) {
-		d.addErr("multipleOf", r.msgMultipleOf)
+		d.addErr("multipleOf", r.expMultipleOf)
 	}
 	if r.enum.nums != nil && !slices.ContainsFunc(r.enum.nums, func(e bound) bool { return compare(e) == 0 }) {
-		d.addErr("enum", r.enum.msg)
+		d.addErr("enum", r.enum.exp)
 	}
 }
 
 func setTime(d *decodeState, raw []byte, v reflect.Value) {
 	t, _ := reflect.TypeAssert[*time.Time](v.Addr())
 	if !parseRFC3339(t, raw) {
-		d.addErr("format", msgRFC3339)
+		d.addErr("format", expRFC3339)
 	}
 }
 
 type textSetter struct {
-	msg   string
+	exp   rawJSON
 	uuid  bool
 	rules *rules
 }
 
 func newTextSetter(t reflect.Type, r *rules) *textSetter {
-	s := &textSetter{msg: "invalid value", rules: stringRules(r)}
+	s := &textSetter{rules: stringRules(r)}
 	if t == uuidType {
-		s.msg, s.uuid = "expected string to be a UUID", true
+		s.exp, s.uuid = `"uuid"`, true
 	}
 	return s
 }
@@ -533,7 +528,7 @@ func (s *textSetter) set(d *decodeState, raw []byte, v reflect.Value) {
 		s.rules.checkString(d, string(raw))
 	}
 	if s.uuid && !uuidShape(raw) || v.Addr().Interface().(encoding.TextUnmarshaler).UnmarshalText(raw) != nil {
-		d.addErr("format", s.msg)
+		d.addErr("format", s.exp)
 	}
 }
 
@@ -549,35 +544,35 @@ func (r *rules) checkString(d *decodeState, s string) {
 			n = utf8.RuneCountInString(s)
 		}
 		if r.minLength != nil && n < *r.minLength {
-			d.addErr("minLength", r.msgMinLength)
+			d.addErr("minLength", r.expMinLength)
 			lengthOK = false
 		}
 		if r.maxLength != nil && n > *r.maxLength {
-			d.addErr("maxLength", r.msgMaxLength)
+			d.addErr("maxLength", r.expMaxLength)
 			lengthOK = false
 		}
 	}
 	if lengthOK && r.compiled != nil && !r.compiled.Match(s) {
-		d.addErr("pattern", r.msgPattern)
+		d.addErr("pattern", r.expPattern)
 	}
 	if r.enum.strs != nil && !slices.Contains(r.enum.strs, s) {
-		d.addErr("enum", r.enum.msg)
+		d.addErr("enum", r.enum.exp)
 	}
 }
 
 func (r *rules) checkMap(d *decodeState, n int) {
 	if r.minProperties != nil && n < *r.minProperties {
-		d.addErr("minProperties", r.msgMinProperties)
+		d.addErr("minProperties", r.expMinProperties)
 	}
 }
 
 func (r *rules) checkArray(d *decodeState, v reflect.Value) {
 	n := v.Len()
 	if r.minItems != nil && n < *r.minItems {
-		d.addErr("minItems", r.msgMinItems)
+		d.addErr("minItems", r.expMinItems)
 	}
 	if r.unique != nil && !r.unique(v) {
-		d.addErr("uniqueItems", msgUniqueItems)
+		d.addErr("uniqueItems", "")
 	}
 }
 

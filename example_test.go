@@ -83,7 +83,7 @@ func Example() {
 	call(api, "GET", "/notes/2", "")
 	// Output:
 	// 201 /notes/1 {"id":1,"title":"Groceries","priority":"normal"}
-	// 422  {"title":"Unprocessable Entity","status":422,"code":"validationFailed","errors":[{"detail":"expected length >= 1","code":"minLength","in":"body","pointer":"/title"},{"detail":"unexpected property","code":"additionalProperties","in":"body","pointer":"/color"}]}
+	// 422  {"title":"Unprocessable Entity","status":422,"code":"validationFailed","errors":[{"code":"minLength","expected":1,"in":"body","pointer":"/title"},{"code":"additionalProperties","in":"body","pointer":"/color"}]}
 	// 200  {"id":1,"title":"Groceries","priority":"normal"}
 	// 404  {"title":"Not Found","status":404,"code":"noteNotFound"}
 }

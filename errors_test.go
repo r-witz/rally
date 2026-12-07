@@ -109,12 +109,11 @@ func TestPanics(t *testing.T) {
 }
 
 func TestErrorDetailText(t *testing.T) {
-	detail := errorDetail{Detail: "too long", Code: "maxLength", In: "body", Pointer: "/name"}
 	for want, e := range map[string]errorDetail{
-		"too long (body /name)":       detail,
-		"missing (query parameter q)": {Detail: "missing", In: "query", Parameter: "q"},
-		"malformed (body)":            {Detail: "malformed", In: "body"},
-		"plain":                       {Detail: "plain"},
+		"maxLength 3 (body /name)":     {Code: "maxLength", Expected: "3", In: "body", Pointer: "/name"},
+		"required (query parameter q)": {Code: "required", In: "query", Parameter: "q"},
+		"syntax (body)":                {Code: "syntax", In: "body"},
+		"format":                       {Code: "format"},
 	} {
 		if got := e.Error(); got != want {
 			t.Errorf("got %q, want %q", got, want)

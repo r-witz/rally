@@ -233,8 +233,8 @@ Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem (`a
   "status": 422,
   "code": "validationFailed",
   "errors": [
-    {"detail": "expected length >= 3", "code": "minLength", "in": "body", "pointer": "/items/1/name"},
-    {"detail": "expected required property email to be present", "code": "required", "in": "body", "pointer": "/email"}
+    {"code": "minLength", "expected": 3, "in": "body", "pointer": "/items/1/name"},
+    {"code": "required", "in": "body", "pointer": "/email"}
   ]
 }
 ```
@@ -242,10 +242,11 @@ Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem (`a
 `title` is the name of the status, and `code` a constant that clients can switch on. Validation failures add `errors`, where each item says what failed and where:
 
 - **`code`** is the JSON Schema keyword that failed, or `additionalProperties` (unknown property or query parameter), `duplicate`, `format` (a value its type rejects) or `syntax`.
+- **`expected`** is the value of that keyword, as the OpenAPI document shows it: `3` for `minLength`, `["low", "high"]` for `enum`, `"integer"` for `type`, `"uuid"` for `format`. It is absent when there is no value to show, as with `required` or `uniqueItems`. With `code` and `expected`, a client can write its own message in the user's language, such as "at least 3 characters".
 - **In the body**, `pointer` locates the problem with a JSON Pointer.
 - **In a parameter**, `in` and `parameter` name it:
   ```json
-  {"detail": "expected number <= 100", "code": "maximum", "in": "query", "parameter": "limit"}
+  {"code": "maximum", "expected": 100, "in": "query", "parameter": "limit"}
   ```
 
 Rejected values are never echoed.
@@ -269,7 +270,7 @@ The codes rally sends itself:
 |---|---|---|
 | 400 | `validationFailed` | A parameter is invalid (see `errors`). |
 | 400 | `tooManyQueryParameters` | The query has more than 10,000 parameters. |
-| 400 | `malformedJson` | The body is not valid JSON (see `errors`). |
+| 400 | `malformedJson` | The body is not valid JSON. |
 | 400 | `bodyRequired` | The body is empty. |
 | 400 | `bodyUnreadable` | The body could not be read. |
 | 404 | `notFound` | No route has this path. |

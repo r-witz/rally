@@ -12,14 +12,20 @@ import (
 )
 
 type errorDetail struct {
-	Detail    string `json:"detail"`
-	Code      string `json:"code,omitempty"`
-	In        string `json:"in,omitempty"`
-	Pointer   string `json:"pointer,omitempty"`
-	Parameter string `json:"parameter,omitempty"`
+	Code      string  `json:"code"`
+	Expected  rawJSON `json:"expected,omitempty"`
+	In        string  `json:"in,omitempty"`
+	Pointer   string  `json:"pointer,omitempty"`
+	Parameter string  `json:"parameter,omitempty"`
 }
 
+type rawJSON string
+
 func (e *errorDetail) Error() string {
+	s := e.Code
+	if e.Expected != "" {
+		s += " " + string(e.Expected)
+	}
 	where := e.In
 	switch {
 	case e.Parameter != "":
@@ -28,9 +34,9 @@ func (e *errorDetail) Error() string {
 		where = strings.TrimSpace(where + " " + e.Pointer)
 	}
 	if where == "" {
-		return e.Detail
+		return s
 	}
-	return e.Detail + " (" + where + ")"
+	return s + " (" + where + ")"
 }
 
 type problem struct {
@@ -112,6 +118,7 @@ func recoverPanic(w http.ResponseWriter, r *http.Request) {
 var (
 	problemType        = reflect.TypeFor[problem]()
 	errorDetailType    = reflect.TypeFor[errorDetail]()
+	rawJSONType        = reflect.TypeFor[rawJSON]()
 	problemEnc         = compileEncoder(problemType)
 	problemContentType = []string{"application/problem+json"}
 )

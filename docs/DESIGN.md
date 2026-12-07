@@ -6,7 +6,7 @@ How rally works, for contributors. The [README](../README.md) and the [guide](GU
 
 - **Strict.** Misuse panics at registration, with the fix in the message, rather than being silently ignored. Every invalid request gets a precise error.
 - **One source of truth.** The type model in `model.go` drives decoding, validation, encoding and the OpenAPI document, so they cannot drift.
-- **Work at registration, not per request.** Each operation is compiled into closures over `reflect.Value` with precomputed field indexes, messages and tables.
+- **Work at registration, not per request.** Each operation is compiled into closures over `reflect.Value` with precomputed field indexes, expected values and tables.
 - **Simple.** One way to do each thing, `net/http` only, no dependencies, no `unsafe`, no code generation step for users.
 - **Measured.** A change to the request path must not cost allocations (rally: Complex 14, GetUser 4, CreateUser 7) or measurable time. Compare interleaved runs against the previous build.
 

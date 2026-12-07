@@ -420,15 +420,15 @@ func TestSameValidationErrors(t *testing.T) {
 			t.Fatalf("%s: status %d: %s", srv.name, w.status, w.body.String())
 		}
 		var got struct {
-			Errors []struct{ Message, Location, Detail, Code, In, Pointer, Parameter string }
+			Errors []struct{ Location, Code, In, Pointer, Parameter string }
 		}
 		_ = json.Unmarshal(w.body.Bytes(), &got)
 		errs[srv.name] = map[string]bool{}
 		for _, e := range got.Errors {
 			if e.In != "" {
-				e.Location, e.Message = humaLocation(e.In, e.Pointer, e.Parameter, e.Code), e.Detail
+				e.Location = humaLocation(e.In, e.Pointer, e.Parameter, e.Code)
 			}
-			errs[srv.name][e.Location+": "+e.Message] = true
+			errs[srv.name][e.Location] = true
 		}
 	}
 	if len(errs["rally"]) == 0 || !reflect.DeepEqual(errs["huma-nolinks"], errs["rally"]) {

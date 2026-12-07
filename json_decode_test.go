@@ -30,7 +30,11 @@ func where(e errorDetail) string {
 func describe(errs []errorDetail) []string {
 	out := make([]string, len(errs))
 	for i, e := range errs {
-		out[i] = where(e) + ": " + e.Code + ": " + e.Detail
+		exp := string(e.Expected)
+		if s, err := strconv.Unquote(exp); err == nil {
+			exp = s
+		}
+		out[i] = where(e) + ": " + strings.TrimSpace(e.Code+" "+exp)
 	}
 	return out
 }
@@ -70,12 +74,12 @@ func TestDecodeEdges(t *testing.T) {
 		UI []uint          `json:"ui" uniqueItems:"true"`
 	}
 	for in, want := range map[string][]string{
-		`{"t":1,"c":"abc","u":"x","m":{},"s":{"X":1},"ui":[]}`:                                               {"body/t: type: expected string"},
-		`{"t":"2020-01-0xT00:00:00Z","c":"abc","u":"x","m":{},"s":{"X":1},"ui":[]}`:                          {"body/t: format: expected string to be RFC 3339 date-time"},
-		`{"t":"2020-01-01T00:00:00+0a:00","c":"abc","u":"x","m":{},"s":{"X":1},"ui":[]}`:                     {"body/t: format: expected string to be RFC 3339 date-time"},
-		`{"t":"2019-02-29T00:00:00Z","c":1,"u":"x","m":{},"s":{"X":1},"ui":[]}`:                              {"body/t: format: expected string to be RFC 3339 date-time", "body/c: type: expected string"},
-		`{"t":"2020-02-29T00:00:00Z","c":"abcd","u":1,"m":[],"s":[],"ui":[1,1]}`:                             {"body/c: maxLength: expected length <= 3", "body/u: type: expected string", "body/m: type: expected object", "body/s: type: expected object", "body/ui: uniqueItems: expected array items to be unique"},
-		`{"t":"2020-02-29T00:00:00Z","c":"a","u":"x","b":null,"f":null,"l":null,"m":{},"s":{"X":1},"ui":[]}`: {"body/b: type: expected boolean", "body/f: type: expected number", "body/l: type: expected array"},
+		`{"t":1,"c":"abc","u":"x","m":{},"s":{"X":1},"ui":[]}`:                                               {"body/t: type string"},
+		`{"t":"2020-01-0xT00:00:00Z","c":"abc","u":"x","m":{},"s":{"X":1},"ui":[]}`:                          {"body/t: format date-time"},
+		`{"t":"2020-01-01T00:00:00+0a:00","c":"abc","u":"x","m":{},"s":{"X":1},"ui":[]}`:                     {"body/t: format date-time"},
+		`{"t":"2019-02-29T00:00:00Z","c":1,"u":"x","m":{},"s":{"X":1},"ui":[]}`:                              {"body/t: format date-time", "body/c: type string"},
+		`{"t":"2020-02-29T00:00:00Z","c":"abcd","u":1,"m":[],"s":[],"ui":[1,1]}`:                             {"body/c: maxLength 3", "body/u: type string", "body/m: type object", "body/s: type object", "body/ui: uniqueItems"},
+		`{"t":"2020-02-29T00:00:00Z","c":"a","u":"x","b":null,"f":null,"l":null,"m":{},"s":{"X":1},"ui":[]}`: {"body/b: type boolean", "body/f: type number", "body/l: type array"},
 		`{"t":"2020-02-29T00:00:00Z","c":"a","u":"x","m":{"a":1},"s":{"X":1},"ui":[1,2]}`:                    nil,
 	} {
 		_, errs, err := ourDecode[s](t, in)
@@ -115,7 +119,7 @@ func TestWideStruct(t *testing.T) {
 	typ := reflect.StructOf(fields)
 	v := reflect.New(typ).Elem()
 	d := &decodeState{}
-	if err := d.decode(decoderFor(typ), []byte(`{"f129":7,"f0":1,"zz":2}`), v, "body"); err != nil || v.Field(129).Int() != 7 || describe(d.errs)[0] != "body/zz: additionalProperties: unexpected property" {
+	if err := d.decode(decoderFor(typ), []byte(`{"f129":7,"f0":1,"zz":2}`), v, "body"); err != nil || v.Field(129).Int() != 7 || describe(d.errs)[0] != "body/zz: additionalProperties" {
 		t.Errorf("err=%v errs=%v", err, d.errs)
 	}
 }
@@ -361,23 +365,23 @@ func TestDecodeScalars(t *testing.T) {
 		}
 	}
 	bad := map[string]string{
-		`{"i8":128,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0}`:                      "body/i8: expected number <= 127",
-		`{"i8":0,"u8":-1,"i64":0,"u64":0,"f32":0,"f64":0}`:                       "body/u8: expected number >= 0",
-		`{"i8":0,"u8":0,"i64":9223372036854775808,"u64":0,"f32":0,"f64":0}`:      "body/i64: expected number <= 9223372036854775807",
-		`{"i8":0,"u8":0,"i64":0,"u64":18446744073709551616,"f32":0,"f64":0}`:     "body/u64: expected number <= 18446744073709551615",
-		`{"i8":1.5,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0}`:                      "body/i8: expected integer",
-		`{"i8":1.275e2,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0}`:                  "body/i8: expected integer",
-		`{"i8":1.28e2,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0}`:                   "body/i8: expected number <= 127",
-		`{"i8":0,"u8":0,"i64":0,"u64":1.8446744073709551616e19,"f32":0,"f64":0}`: "body/u64: expected number <= 18446744073709551615",
-		`{"i8":0,"u8":0,"i64":-9.223372036854775809e18,"u64":0,"f32":0,"f64":0}`: "body/i64: expected number >= -9223372036854775808",
-		`{"i8":"1","u8":0,"i64":0,"u64":0,"f32":0,"f64":0}`:                      "body/i8: expected integer",
-		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":1e39,"f64":0}`:                     "body/f32: expected number within range",
-		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0,"f64":null}`:                     "body/f64: expected number",
-		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0}`:                                "body/f64: expected required property f64 to be present",
-		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0,"F64":1}`:                "body/F64: unexpected property",
-		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0,"f64":1}`:                "body/f64: duplicate property",
-		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0,"\u0066\u00364":1}`:      "body/f64: duplicate property",
-		`{"i8":true,"u8":[],"i64":{},"u64":"","f32":false,"f64":0}`:              "body/i8: expected integer",
+		`{"i8":128,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0}`:                      "body/i8: maximum 127",
+		`{"i8":0,"u8":-1,"i64":0,"u64":0,"f32":0,"f64":0}`:                       "body/u8: minimum 0",
+		`{"i8":0,"u8":0,"i64":9223372036854775808,"u64":0,"f32":0,"f64":0}`:      "body/i64: maximum 9223372036854775807",
+		`{"i8":0,"u8":0,"i64":0,"u64":18446744073709551616,"f32":0,"f64":0}`:     "body/u64: maximum 18446744073709551615",
+		`{"i8":1.5,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0}`:                      "body/i8: type integer",
+		`{"i8":1.275e2,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0}`:                  "body/i8: type integer",
+		`{"i8":1.28e2,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0}`:                   "body/i8: maximum 127",
+		`{"i8":0,"u8":0,"i64":0,"u64":1.8446744073709551616e19,"f32":0,"f64":0}`: "body/u64: maximum 18446744073709551615",
+		`{"i8":0,"u8":0,"i64":-9.223372036854775809e18,"u64":0,"f32":0,"f64":0}`: "body/i64: minimum -9223372036854775808",
+		`{"i8":"1","u8":0,"i64":0,"u64":0,"f32":0,"f64":0}`:                      "body/i8: type integer",
+		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":1e39,"f64":0}`:                     "body/f32: type number",
+		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0,"f64":null}`:                     "body/f64: type number",
+		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0}`:                                "body/f64: required",
+		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0,"F64":1}`:                "body/F64: additionalProperties",
+		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0,"f64":1}`:                "body/f64: duplicate",
+		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0,"\u0066\u00364":1}`:      "body/f64: duplicate",
+		`{"i8":true,"u8":[],"i64":{},"u64":"","f32":false,"f64":0}`:              "body/i8: type integer",
 	}
 	for in, want := range bad {
 		_, errs, err := ourDecode[nums](t, in)
@@ -385,7 +389,7 @@ func TestDecodeScalars(t *testing.T) {
 			t.Errorf("%s: unexpected syntax error %v", in, err)
 			continue
 		}
-		if len(errs) == 0 || where(errs[0])+": "+errs[0].Detail != want {
+		if len(errs) == 0 || describe(errs[:1])[0] != want {
 			t.Errorf("%s:\n got %v\nwant %s", in, errs, want)
 		}
 	}
@@ -483,7 +487,7 @@ func TestDecodeNullsAndPointers(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 	_, errs, _ = ourDecode[s](t, `{"ps":"a","sl":null,"psub":null}`)
-	if got, want := describe(errs), []string{"body/sl: type: expected array", "body/psub: type: expected object"}; !slices.Equal(got, want) {
+	if got, want := describe(errs), []string{"body/sl: type array", "body/psub: type object"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -542,9 +546,9 @@ func TestDecodeRecursiveAndMaps(t *testing.T) {
 	}
 	_, errs, _ = ourDecode[node](t, `{"name":"r","children":[{"children":[{}]}],"attrs":{"a":{"name":"1"},"a":{"name":"2"}}}`)
 	want := []string{
-		"body/children/0/children/0/name: required: expected required property name to be present",
-		"body/children/0/name: required: expected required property name to be present",
-		"body/attrs/a: duplicate: duplicate property",
+		"body/children/0/children/0/name: required",
+		"body/children/0/name: required",
+		"body/attrs/a: duplicate",
 	}
 	if got := describe(errs); !slices.Equal(got, want) {
 		t.Errorf("got %q\nwant %q", got, want)
@@ -595,12 +599,12 @@ func TestErrorPointers(t *testing.T) {
 		L []sub          `json:"l"`
 	}
 	_, errs, _ := ourDecode[s](t, `{"m":{"a/b":{"n":2},"c~d":{"n":2}},"l":[{"n":1},{"n":2}]}`)
-	want := []string{"body/m/a~1b/n: maximum: expected number <= 1", "body/m/c~0d/n: maximum: expected number <= 1", "body/l/1/n: maximum: expected number <= 1"}
+	want := []string{"body/m/a~1b/n: maximum 1", "body/m/c~0d/n: maximum 1", "body/l/1/n: maximum 1"}
 	if got := describe(errs); !slices.Equal(got, want) {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
 	_, errs, _ = ourDecode[s](t, `[]`)
-	if got := describe(errs); !slices.Equal(got, []string{"body: type: expected object"}) {
+	if got := describe(errs); !slices.Equal(got, []string{"body: type object"}) {
 		t.Errorf("whole body error: %q", got)
 	}
 }
@@ -617,7 +621,7 @@ func TestDecodePropertyOrder(t *testing.T) {
 		}
 	}
 	_, errs, _ := ourDecode[s](t, `{"a":1,"b":2,"x":0,"c":3,"b":4}`)
-	if got, want := describe(errs), []string{"body/x: additionalProperties: unexpected property", "body/b: duplicate: duplicate property"}; !slices.Equal(got, want) {
+	if got, want := describe(errs), []string{"body/x: additionalProperties", "body/b: duplicate"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

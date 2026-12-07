@@ -387,11 +387,11 @@ func (d *decodeState) skipItems() {
 	}
 }
 
-func (d *decodeState) addErr(code, msg string) {
+func (d *decodeState) addErr(code string, exp rawJSON) {
 	if len(d.errs) < maxErrors {
 		pointer := d.pointer()
 		d.pointerBytes += len(pointer)
-		d.errs = append(d.errs, errorDetail{Detail: msg, Code: code, In: d.in, Pointer: pointer, Parameter: d.param})
+		d.errs = append(d.errs, errorDetail{Code: code, Expected: exp, In: d.in, Pointer: pointer, Parameter: d.param})
 	}
 	if d.inJSON && (len(d.errs) == maxErrors || d.pointerBytes > maxPointerBytes) {
 		panic(tooManyErrors{})
@@ -427,15 +427,15 @@ func (d *decodeState) pushKey(k string) { d.frames = append(d.frames, frame{key:
 func (d *decodeState) pushIndex(i int)  { d.frames = append(d.frames, frame{idx: i}) }
 func (d *decodeState) pop()             { d.frames = d.frames[:len(d.frames)-1] }
 
-func (d *decodeState) mismatch(msg string) {
+func (d *decodeState) mismatch(exp rawJSON) {
 	d.skipValue()
-	d.addErr("type", msg)
+	d.addErr("type", exp)
 }
 
-func (d *decodeState) skipWithError(key, code, msg string) {
+func (d *decodeState) skipWithError(key, code string) {
 	d.pushKey(key)
 	d.skipValue()
-	d.addErr(code, msg)
+	d.addErr(code, "")
 	d.pop()
 }
 
@@ -486,7 +486,7 @@ func stringDecoder(r *rules) decFunc {
 	r = stringRules(r)
 	return func(d *decodeState, v reflect.Value) {
 		if d.buf[d.pos] != '"' {
-			d.mismatch("expected string")
+			d.mismatch(`"string"`)
 			return
 		}
 		setString(d, d.readString(), v, r)
@@ -502,14 +502,14 @@ func boolDecoder(d *decodeState, v reflect.Value) {
 		d.literal("false")
 		v.SetBool(false)
 	default:
-		d.mismatch("expected boolean")
+		d.mismatch(`"boolean"`)
 	}
 }
 
 func intDecoder[T int64 | uint64](s *intSetter[T]) decFunc {
 	return func(d *decodeState, v reflect.Value) {
 		if !isNumberStart(d.buf[d.pos]) {
-			d.mismatch("expected integer")
+			d.mismatch(`"integer"`)
 			return
 		}
 		num, isInt := d.scanNumber()
@@ -521,20 +521,20 @@ func floatDecoder(t reflect.Type, r *rules) decFunc {
 	s := &floatSetter{bits: t.Bits(), rules: numberRules(r)}
 	return func(d *decodeState, v reflect.Value) {
 		if !isNumberStart(d.buf[d.pos]) {
-			d.mismatch("expected number")
+			d.mismatch(`"number"`)
 			return
 		}
 		if num, _ := d.scanNumber(); !s.set(d, num, v) {
-			d.addErr("type", "expected number within range")
+			d.addErr("type", `"number"`)
 		}
 	}
 }
 
-const msgRFC3339 = "expected string to be RFC 3339 date-time"
+const expRFC3339 rawJSON = `"date-time"`
 
 func timeDecoder(d *decodeState, v reflect.Value) {
 	if d.buf[d.pos] != '"' {
-		d.mismatch("expected string")
+		d.mismatch(`"string"`)
 		return
 	}
 	setTime(d, d.readRaw(), v)
@@ -626,7 +626,7 @@ func textDecoder(t reflect.Type, r *rules) decFunc {
 	s := newTextSetter(t, r)
 	return func(d *decodeState, v reflect.Value) {
 		if d.buf[d.pos] != '"' {
-			d.mismatch("expected string")
+			d.mismatch(`"string"`)
 			return
 		}
 		s.set(d, d.readRaw(), v)
@@ -634,25 +634,25 @@ func textDecoder(t reflect.Type, r *rules) decFunc {
 }
 
 func pointerDecoder(elemT reflect.Type, elem decFunc, nullable bool) decFunc {
-	msg := "unexpected null"
+	var exp rawJSON
 	switch kindOf(elemT) {
 	case kindString, kindText:
-		msg = "expected string"
+		exp = `"string"`
 	case kindBool:
-		msg = "expected boolean"
+		exp = `"boolean"`
 	case kindInt, kindUint:
-		msg = "expected integer"
+		exp = `"integer"`
 	case kindFloat:
-		msg = "expected number"
+		exp = `"number"`
 	case kindSlice:
-		msg = "expected array"
+		exp = `"array"`
 	case kindMap, kindStruct:
-		msg = "expected object"
+		exp = `"object"`
 	}
 	return func(d *decodeState, v reflect.Value) {
 		if d.buf[d.pos] == 'n' {
 			if !nullable {
-				d.mismatch(msg)
+				d.mismatch(exp)
 				return
 			}
 			d.literal("null")
@@ -674,7 +674,7 @@ func sliceDecoder(t reflect.Type, elem decFunc, r *rules) decFunc {
 	}
 	return func(d *decodeState, v reflect.Value) {
 		if d.buf[d.pos] != '[' {
-			d.mismatch("expected array")
+			d.mismatch(`"array"`)
 			return
 		}
 		v.Set(empty)
@@ -683,7 +683,7 @@ func sliceDecoder(t reflect.Type, elem decFunc, r *rules) decFunc {
 			for {
 				if n == limit {
 					d.skipItems()
-					d.addErr("maxItems", r.msgMaxItems)
+					d.addErr("maxItems", r.expMaxItems)
 					break
 				}
 				if n == v.Len() {
@@ -723,7 +723,7 @@ func mapDecoder(t reflect.Type, elem decFunc, r *rules) decFunc {
 	}}
 	return func(d *decodeState, v reflect.Value) {
 		if d.buf[d.pos] != '{' {
-			d.mismatch("expected object")
+			d.mismatch(`"object"`)
 			return
 		}
 		if v.IsNil() {
@@ -734,7 +734,7 @@ func mapDecoder(t reflect.Type, elem decFunc, r *rules) decFunc {
 			for {
 				if v.Len() == limit {
 					d.skipMembers()
-					d.addErr("maxProperties", r.msgMaxProperties)
+					d.addErr("maxProperties", r.expMaxProperties)
 					break
 				}
 				if d.pos >= len(d.buf) || d.buf[d.pos] != '"' {
@@ -751,7 +751,7 @@ func mapDecoder(t reflect.Type, elem decFunc, r *rules) decFunc {
 				n := v.Len()
 				v.SetMapIndex(it.key, it.value)
 				if v.Len() == n {
-					d.addErr("duplicate", "duplicate property")
+					d.addErr("duplicate", "")
 				}
 				d.pop()
 				if d.endOfItem('}') {
@@ -790,7 +790,6 @@ type structDec struct {
 	byName   map[string]int
 	words    int
 	required []int
-	reqMsgs  []string
 	defaults []defaultField
 }
 
@@ -816,7 +815,6 @@ func (sd *structDec) build(t reflect.Type) {
 		})
 		if f.required {
 			sd.required = append(sd.required, i)
-			sd.reqMsgs = append(sd.reqMsgs, "expected required property "+f.name+" to be present")
 		}
 		if f.def != nil {
 			sd.defaults = append(sd.defaults, defaultField{idx: i, set: defaultSetter(f.typ, f.def)})
@@ -860,7 +858,7 @@ func (s *structDec) lookup(key []byte, next int) int {
 
 func (s *structDec) decode(d *decodeState, v reflect.Value) {
 	if d.buf[d.pos] != '{' {
-		d.mismatch("expected object")
+		d.mismatch(`"object"`)
 		return
 	}
 	var small [2]uint64
@@ -893,9 +891,9 @@ func (s *structDec) decode(d *decodeState, v reflect.Value) {
 			next = i + 1
 			switch {
 			case i < 0:
-				d.skipWithError(string(key), "additionalProperties", "unexpected property")
+				d.skipWithError(string(key), "additionalProperties")
 			case seen[i>>6]&(1<<(i&63)) != 0:
-				d.skipWithError(s.fields[i].name, "duplicate", "duplicate property")
+				d.skipWithError(s.fields[i].name, "duplicate")
 			default:
 				seen[i>>6] |= 1 << (i & 63)
 				f := &s.fields[i]
@@ -909,10 +907,10 @@ func (s *structDec) decode(d *decodeState, v reflect.Value) {
 		}
 		d.depth--
 	}
-	for k, i := range s.required {
+	for _, i := range s.required {
 		if seen[i>>6]&(1<<(i&63)) == 0 {
 			d.pushKey(s.fields[i].name)
-			d.addErr("required", s.reqMsgs[k])
+			d.addErr("required", "")
 			d.pop()
 		}
 	}
