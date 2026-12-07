@@ -118,7 +118,7 @@ On the smallest request (a `GET` returning a small object), the gap narrows to 1
 
 ## Documentation
 
-- **[Guide](docs/GUIDE.md)**: everything rally does, feature by feature: routes, parameters and bodies, validation tags, errors, the OpenAPI document, middlewares and authentication, recipes and limits.
+- **[Guide](docs/GUIDE.md)**: everything rally does, feature by feature: routes, parameters and bodies, validation tags, errors, the OpenAPI document, middlewares, recipes and limits.
 - **[pkg.go.dev](https://pkg.go.dev/github.com/r-witz/rally)**: the API reference, and runnable examples checked by `go test`.
 - **[Specification profile](docs/PROFILE.md)**: how rally applies JSON, JSON Schema, RFC 3339, HTTP and OpenAPI, row by row, each with the test that checks it.
 - **[Contributing](.github/CONTRIBUTING.md)** and **[design notes](docs/DESIGN.md)**.

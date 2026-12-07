@@ -36,8 +36,6 @@ type problem struct {
 	Status int           `json:"status,omitempty"`
 	Detail string        `json:"detail,omitempty"`
 	Errors []errorDetail `json:"errors,omitempty"`
-
-	header http.Header
 }
 
 func (p *problem) Error() string { return p.Detail }
@@ -104,14 +102,10 @@ var (
 )
 
 func writeProblem(w http.ResponseWriter, p *problem) {
-	h := w.Header()
-	for k, vs := range p.header {
-		h[k] = vs
-	}
 	s := getState()
 	defer putState(s)
 	_ = s.enc.encode(problemEnc, reflect.ValueOf(p).Elem())
-	h["Content-Type"] = problemContentType
+	w.Header()["Content-Type"] = problemContentType
 	w.WriteHeader(p.Status)
 	_, _ = w.Write(s.enc.buf)
 }
