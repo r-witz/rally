@@ -101,10 +101,6 @@ func one(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }
 
 func rest(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }
 
-type user struct{ ID int }
-
-func checkUser(ctx context.Context, token string) (user, error) { return user{1}, nil }
-
 type unmarshalOnly struct{ a, b int }
 
 func (u *unmarshalOnly) UnmarshalText([]byte) error { return nil }
@@ -392,36 +388,9 @@ func TestRegistrationPanics(t *testing.T) {
 		{"nil route middleware", "GET /x: Use got a nil middleware", func(api *API) {
 			api.Route(http.MethodGet, "/x", noop).Use(nil)
 		}},
-		{"nil check", "Bearer got a nil check", func(api *API) {
-			Bearer[user](nil)
-		}},
-		{"Bearer on a route", "put rally.Bearer on a group", func(api *API) {
-			api.Route(http.MethodGet, "/x", noop).Use(Bearer(checkUser))
-		}},
-		{"auth without Bearer", `auth parameter "bearer" of GET /x needs rally.Bearer on the route's group`, registerInput[struct {
-			U user `auth:"bearer"`
+		{"auth tag", "the auth tag is not supported", registerInput[struct {
+			U string `auth:"bearer"`
 		}]},
-		{"auth of another type", "is a int, but rally.Bearer gives a rally.user", func(api *API) {
-			api.Group().Use(Bearer(checkUser)).Route(http.MethodGet, "/x", func(ctx context.Context, in struct {
-				U int `auth:"bearer"`
-			}) (struct{}, error) {
-				return struct{}{}, nil
-			})
-		}},
-		{"auth that is not bearer", "the only auth is bearer", func(api *API) {
-			api.Group().Use(Bearer(checkUser)).Route(http.MethodGet, "/x", func(ctx context.Context, in struct {
-				U user `auth:"basic"`
-			}) (struct{}, error) {
-				return struct{}{}, nil
-			})
-		}},
-		{"rule on an auth field", "the minimum tag has no effect on auth parameter", func(api *API) {
-			api.Group().Use(Bearer(checkUser)).Route(http.MethodGet, "/x", func(ctx context.Context, in struct {
-				U user `auth:"bearer" minimum:"1"`
-			}) (struct{}, error) {
-				return struct{}{}, nil
-			})
-		}},
 		{"unexported parameter", "is the unexported field limit", registerInput[struct {
 			limit int `query:"limit"`
 		}]},

@@ -24,8 +24,7 @@ How rally works, for contributors. The [README](../README.md) and the [guide](GU
 | `json_decode.go` | The scanner and per-type decoders, which validate while decoding. |
 | `json_encode.go` | Per-type encoders, and the `enum` check of response fields. Output is byte-for-byte `encoding/json` with HTML escaping off, except that nil slices and maps are written `[]` and `{}`. |
 | `schema.go`, `openapi.go` | Schema registry (component names, one direction per type) and document types. |
-| `errors.go` | `Error`, `ErrorDetail`, `WriteError`, panic recovery. |
-| `bearer.go` | `Bearer`, the middleware that authenticates and passes the user to `auth:"bearer"` fields. |
+| `errors.go` | `Error`, `WriteError`, the problem and its error items, panic recovery. |
 | `internal/pattern` | The ECMAScript pattern engine behind the `pattern` tag. |
 
 ## Registration
@@ -33,7 +32,7 @@ How rally works, for contributors. The [README](../README.md) and the [guide](GU
 `Group.Route` takes the registration mutex and runs `register`, which:
 
 1. checks the method and the path, and derives the operation ID from the handler's name (`runtime.FuncForPC`);
-2. builds the middleware chain, the API's first, and notes whether `Bearer` is in it (it returns a handler that implements `authenticator`);
+2. builds the middleware chain, the API's first;
 3. walks the input struct (`compileInput`): fields with a parameter tag become `paramBinder`s, and the other fields (`fieldsOf` skips the located ones) get a decoder of the whole input, a request schema and a claim of their types as request types;
 4. walks the output struct (`compileOutput`): `header` fields become response headers, and the other fields get an encoder and a response schema;
 5. documents every status the route can send, and registers the handler on the API's internal mux.

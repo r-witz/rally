@@ -2,7 +2,6 @@ package rally_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -51,7 +50,7 @@ func (s *Notes) GetNote(ctx context.Context, in NoteID) (Note, error) {
 	defer s.mu.Unlock()
 	n, ok := s.notes[in.ID]
 	if !ok {
-		return Note{}, fmt.Errorf("note %d: %w", in.ID, ErrNoteNotFound)
+		return Note{}, ErrNoteNotFound
 	}
 	return n, nil
 }
@@ -86,40 +85,7 @@ func Example() {
 	// 201 /notes/1 {"id":1,"title":"Groceries","priority":"normal"}
 	// 422  {"title":"Unprocessable Entity","status":422,"detail":"validation failed","errors":[{"detail":"expected length >= 1","code":"minLength","in":"body","pointer":"/title"},{"detail":"unexpected property","code":"additionalProperties","in":"body","pointer":"/color"}]}
 	// 200  {"id":1,"title":"Groceries","priority":"normal"}
-	// 404  {"title":"Not Found","status":404,"detail":"note 2: no such note"}
-}
-
-type User struct{ Name string }
-
-func checkToken(ctx context.Context, token string) (User, error) {
-	if token != "secret" {
-		return User{}, errors.New("unknown token")
-	}
-	return User{Name: "Ada"}, nil
-}
-
-type Hello struct {
-	Message string `json:"message"`
-}
-
-func SayHello(ctx context.Context, in struct {
-	Me User `auth:"bearer"`
-}) (Hello, error) {
-	return Hello{"Hello, " + in.Me.Name}, nil
-}
-
-// Routes behind Bearer require a token; their handlers get the user it
-// identifies.
-func ExampleBearer() {
-	api := rally.New(rally.Config{Title: "Hello", Version: "1.0.0"})
-	private := api.Group().Use(rally.Bearer(checkToken))
-	private.Route("GET", "/hello", SayHello)
-
-	call(api, "GET", "/hello", "")
-	call(api, "GET", "/hello", "", "Authorization", "Bearer secret")
-	// Output:
-	// 401  {"title":"Unauthorized","status":401,"detail":"missing bearer token"}
-	// 200  {"message":"Hello, Ada"}
+	// 404  {"title":"Not Found","status":404,"detail":"no such note"}
 }
 
 var ErrReadOnly = rally.Error(503, "the API is read-only for maintenance")

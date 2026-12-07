@@ -132,6 +132,7 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 | 9.2 | The `errors` extension lists each problem with `detail`, `code` (the JSON Schema keyword, or `additionalProperties`, `duplicate`, `format`, `syntax`), `in`, and `pointer` (RFC 6901) or `parameter`. | RFC 9457 §3.2 (extensions); §3 example uses `errors` with `pointer` | S | `TestProtocol` | ✅ |
 | 9.3 | `pointer` is a plain RFC 6901 pointer (`/age`), not the URI fragment form of the RFC 9457 example (`#/age`): the member is already about the body. | RFC 6901 §5; RFC 9457 §3 (non-normative example) | S | `TestProtocol` | ✅ |
 | 9.4 | Rejected values are never echoed. | — | P | `TestProtocol`, `TestNoEcho` | ✅ |
+| 9.5 | A handler or middleware error sends only the constant message given to `rally.Error`, never text built at run time or the text of errors wrapping it; other errors get a generic 500. | RFC 9457 §3.1.4, §5 | P | `TestErrors` | ✅ |
 
 ## 10. OpenAPI document
 

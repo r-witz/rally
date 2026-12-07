@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -42,7 +40,7 @@ func TestErrors(t *testing.T) {
 	errNotFound := Error(404, "no such thing")
 	secured := api.Group().Use(auth).Errors(errMissing)
 	secured.Route(http.MethodGet, "/missing", func(ctx context.Context, in struct{}) (struct{}, error) {
-		return struct{}{}, fmt.Errorf("thing 3: %w", errNotFound)
+		return struct{}{}, fmt.Errorf("thing 3: db password is hunter2: %w", errNotFound)
 	}).Errors(errNotFound)
 	secured.Route(http.MethodGet, "/plain", func(ctx context.Context, in struct{}) (struct{}, error) {
 		return struct{}{}, errNotFound
@@ -61,9 +59,9 @@ func TestErrors(t *testing.T) {
 		status        int
 		body, logged  string
 	}{
-		{"/missing", "", 401, `{"title":"Unauthorized","status":401,"detail":"auth: missing token"}`, ""},
+		{"/missing", "", 401, `{"title":"Unauthorized","status":401,"detail":"missing token"}`, ""},
 		{"/missing", "broken", 500, internalError, "token store down"},
-		{"/missing", "ok", 404, `{"title":"Not Found","status":404,"detail":"thing 3: no such thing"}`, ""},
+		{"/missing", "ok", 404, `{"title":"Not Found","status":404,"detail":"no such thing"}`, ""},
 		{"/plain", "ok", 404, `{"title":"Not Found","status":404,"detail":"no such thing"}`, ""},
 		{"/internal", "ok", 500, internalError, "hunter2"},
 		{"/undeclared", "ok", 500, internalError, "undeclared error"},
@@ -77,75 +75,6 @@ func TestErrors(t *testing.T) {
 		if (c.logged == "") != (logs.Len() == 0) || !strings.Contains(logs.String(), c.logged) {
 			t.Errorf("%s with token %q: logs %q, want the cause %q and only for a 500", c.target, c.token, logs.String(), c.logged)
 		}
-	}
-}
-
-type account struct{ Name string }
-
-func TestBearer(t *testing.T) {
-	errDown := Error(503, "token store down")
-	api := newAPI()
-	api.Route(http.MethodGet, "/public", noop)
-	private := api.Group().Use(Bearer(func(ctx context.Context, token string) (account, error) {
-		switch token {
-		case "ada":
-			return account{"Ada"}, nil
-		case "down":
-			return account{}, errDown
-		}
-		return account{}, errors.New("unknown")
-	})).Errors(errDown)
-	private.Route(http.MethodGet, "/me", func(ctx context.Context, in struct {
-		Me account `auth:"bearer"`
-	}) (struct {
-		Name string `json:"name"`
-	}, error) {
-		return struct {
-			Name string `json:"name"`
-		}{in.Me.Name}, nil
-	})
-	private.Route(http.MethodDelete, "/me", noop)
-	for _, c := range []struct {
-		auth          []string
-		status        int
-		body, wwwAuth string
-	}{
-		{nil, 401, `{"title":"Unauthorized","status":401,"detail":"missing bearer token"}`, "Bearer"},
-		{[]string{"Basic YWRhOg=="}, 401, `{"title":"Unauthorized","status":401,"detail":"missing bearer token"}`, "Bearer"},
-		{[]string{"Bearer"}, 401, `{"title":"Unauthorized","status":401,"detail":"missing bearer token"}`, "Bearer"},
-		{[]string{"Bearer ada", "Bearer ada"}, 401, `{"title":"Unauthorized","status":401,"detail":"missing bearer token"}`, "Bearer"},
-		{[]string{"Bearer eve"}, 401, `{"title":"Unauthorized","status":401,"detail":"invalid bearer token"}`, `Bearer error="invalid_token"`},
-		{[]string{"Bearer down"}, 503, `{"title":"Service Unavailable","status":503,"detail":"token store down"}`, ""},
-		{[]string{"Bearer ada"}, 200, `{"name":"Ada"}`, ""},
-		{[]string{"bearer  ada"}, 200, `{"name":"Ada"}`, ""},
-	} {
-		r := httptest.NewRequest(http.MethodGet, "/me", nil)
-		r.Header["Authorization"] = c.auth
-		w := httptest.NewRecorder()
-		api.ServeHTTP(w, r)
-		if w.Code != c.status || w.Body.String() != c.body || w.Header().Get("WWW-Authenticate") != c.wwwAuth {
-			t.Errorf("%q: %d %v %s", c.auth, w.Code, w.Header(), w.Body.String())
-		}
-	}
-	if w := do(api, http.MethodGet, "/public", ""); w.Code != http.StatusNoContent {
-		t.Errorf("public: %d", w.Code)
-	}
-	doc := docOf(api)
-	me := doc.Paths["/me"]["get"]
-	if !slices.Equal(slices.Collect(func(yield func(string) bool) {
-		for _, s := range me.Security {
-			for k := range s {
-				yield(k)
-			}
-		}
-	}), []string{"bearer"}) || me.Responses["401"] == nil || me.Responses["503"] == nil || me.RequestBody != nil || len(me.Parameters) != 0 {
-		t.Errorf("GET /me: %+v", me)
-	}
-	if pub := doc.Paths["/public"]["get"]; pub.Security != nil || pub.Responses["401"] != nil {
-		t.Errorf("GET /public: %+v", pub)
-	}
-	if s := doc.Components.SecuritySchemes["bearer"]; s == nil || s.Type != "http" || s.Scheme != "bearer" {
-		t.Errorf("security schemes: %+v", doc.Components.SecuritySchemes)
 	}
 }
 
@@ -179,13 +108,9 @@ func TestPanics(t *testing.T) {
 	}
 }
 
-func TestErrorDetails(t *testing.T) {
-	detail := ErrorDetail{Detail: "too long", Code: "maxLength", In: "body", Pointer: "/name"}
-	err := Error(http.StatusUnprocessableEntity, "invalid", errors.New("plain"), nil, fmt.Errorf("wrapped: %w", &detail))
-	if p := asProblem(err); err.Error() != "invalid" || p.Title != "Unprocessable Entity" || !slices.Equal(p.Errors, []ErrorDetail{{Detail: "plain"}, detail}) {
-		t.Errorf("got %+v", p)
-	}
-	for want, e := range map[string]ErrorDetail{
+func TestErrorDetailText(t *testing.T) {
+	detail := errorDetail{Detail: "too long", Code: "maxLength", In: "body", Pointer: "/name"}
+	for want, e := range map[string]errorDetail{
 		"too long (body /name)":       detail,
 		"missing (query parameter q)": {Detail: "missing", In: "query", Parameter: "q"},
 		"malformed (body)":            {Detail: "malformed", In: "body"},

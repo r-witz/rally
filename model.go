@@ -288,7 +288,7 @@ var (
 	fieldTags          = slices.Concat([]string{"json", "default"}, docTags, ruleTags)
 	responseHeaderTags = slices.Concat([]string{"header"}, docTags)
 	ignoredTags        = []string{"json"}
-	knownTags          = slices.Concat([]string{"path", "query", "header", "cookie", "auth", "required"}, fieldTags)
+	knownTags          = slices.Concat([]string{"path", "query", "header", "cookie", "required"}, fieldTags)
 )
 
 var unsupportedTags = map[string]string{
@@ -302,6 +302,7 @@ var unsupportedTags = map[string]string{
 	"patternDescription":   "the error message shows the pattern",
 	"const":                "use enum with one value", "dependentRequired": "",
 	"hidden": "", "encoding": "", "deprecated": "deprecate the whole route with Route.Deprecated",
+	"auth":     "authenticate in a middleware, which passes the user to handlers through the request context",
 	"doc":      "use description",
 	"examples": "use example, which takes one value",
 }

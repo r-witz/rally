@@ -6,7 +6,7 @@ Everything rally does, feature by feature. The [README](../README.md) has the ov
 - [Validation tags](#validation-tags) · [Documentation tags](#documentation-tags)
 - [What is rejected](#what-is-rejected) · [Errors](#errors)
 - [The OpenAPI document](#the-openapi-document)
-- [Middlewares and groups](#middlewares-and-groups) · [Authentication](#authentication) · [Recipes](#recipes) · [What rally does not support](#what-rally-does-not-support)
+- [Middlewares and groups](#middlewares-and-groups) · [Recipes](#recipes) · [What rally does not support](#what-rally-does-not-support)
 
 ## Routes
 
@@ -72,7 +72,6 @@ type ListNotesInput struct {
 - **`required:"true"`** makes a query, header or cookie parameter required.
 - **Cookies** are read from the `Cookie` header exactly as sent, without percent-decoding. Cookies that are not parameters are ignored.
 - **Embedded structs** are searched for parameters too, e.g. a shared `Pagination`.
-- **`auth:"bearer"`** receives the authenticated user (see [Authentication](#authentication)).
 
 ### Body
 
@@ -196,10 +195,10 @@ rally: unknown tag "minLenght" on main.NoteInput.Title, did you mean "minLength"
 - **Tags.** Misspelled tags (`minLenght`, `qeury`), unsupported ones (such as `format`, `nullable`, `readOnly`, `const`, `doc` or `examples`), and tags placed where they have no effect. Tags of other libraries are ignored, not rejected: `validate` and `binding` (Gin) are accepted and check nothing.
 - **Rules.** Rules that no value can pass (`minimum:"10" maximum:"1"`, `minimum:"200"` on an `int8`, an enum value that breaks `maxLength`), and defaults or examples that break their rules.
 - **Bodies.** A list in a request body without `maxItems`, a map without `maxProperties`, a type used in both directions, body fields on a `GET` or `HEAD` route, parameter tags in a nested type.
-- **Fields.** Unexported fields with a parameter tag; `auth:"bearer"` on a route without `Bearer`, or on a field whose type is not the user's.
+- **Fields.** Unexported fields with a parameter tag.
 - **Headers and cookies.** Invalid header and cookie names; the `Host` and `Cookie` headers (use `cookie:"name"`); a `Set-Cookie` header that is not a `[]*http.Cookie`.
 - **Types.** Unsupported types, such as interfaces, `[]byte`, arrays, maps with non-string keys, or a type with a custom `MarshalJSON`.
-- **Routes.** A path ending with `/`, two paths that differ only by parameter names, two handlers with the same name, a status out of range, an error not made by `rally.Error`, `Use` or `Errors` on a group that already has routes, `Bearer` on a single route.
+- **Routes.** A path ending with `/`, two paths that differ only by parameter names, two handlers with the same name, a status out of range, an error not made by `rally.Error`, `Use` or `Errors` on a group that already has routes.
 
 ### At request time
 
@@ -209,7 +208,6 @@ Each of these is answered with a [problem](#errors) that lists every error (up t
 |---|---|
 | `400` | A query parameter is unknown. A parameter is repeated (unless it is a list), malformed, or breaks its type or rules. A header is sent twice. |
 | `400` | The JSON is malformed, or the body is missing. |
-| `401` | A route behind `Bearer` gets no token, or one the check rejects. |
 | `406` | `Accept` excludes `application/json` on a route that answers with a body. |
 | `413` | The body is larger than `Config.MaxBody` (1 MiB by default). |
 | `415` | A body has no `Content-Type`, or one that is neither `application/json` nor `+json`. |
@@ -254,13 +252,13 @@ Rejected values are never echoed.
 
 Where errors come from:
 
-- **Handlers** return an error made by `rally.Error(status, msg, details...)`, declared once and listed in the route's `Errors`:
+- **Handlers** return an error made by `rally.Error(status, msg)`, declared once and listed in the route's `Errors`:
   ```go
   var ErrNoteNotFound = rally.Error(404, "no such note")
 
   api.Route("GET", "/notes/{id}", getNote).Errors(ErrNoteNotFound)
   ```
-  Wrap it with `%w` to add details: `fmt.Errorf("note %d: %w", id, ErrNoteNotFound)` sends `"detail": "note 2: no such note"`. Any other error, or one whose status the route does not declare, is logged with `slog` and answered with a generic 500: the document lists every status a client can get.
+  The message is a constant: a string built at run time, such as `"db: " + err.Error()`, does not compile, so no internal text reaches clients. Wrapping the error with `%w` keeps it for `errors.Is` and your logs, and the client still gets `"detail": "no such note"`. Any other error, or one whose status the route does not declare, is logged with `slog` and answered with a generic 500: the document lists every status a client can get.
 - **Middlewares** call `rally.WriteError(w, r, err)`, which behaves the same way. Declare their errors with `Errors` on the API, the group or the route.
 - **Panics** are logged with their stack and answered with a 500.
 - **Unknown routes** get a 404, or a 405 with `Allow`; `OPTIONS` on an existing path gets a 204 with `Allow`.
@@ -273,8 +271,7 @@ rally serves the document at `/openapi.json`, and a [Scalar](https://github.com/
 - **Configuration.** `Config` gives the title, version, description and servers.
 - **Names.** Named structs become components (`Page[User]` becomes `PageUser`); anonymous bodies are named after their operation (`CreateNoteRequest`).
 - **Schemas.** Request schemas show `required`, rules and defaults as the decoder applies them. Response schemas mark as `required` what is always written. A pointer without `omitempty` is nullable; nil slices and maps are sent as `[]` and `{}`.
-- **Statuses.** Every status a client can get is documented: 400 and 500 on every route; 406 on routes with a response body; 413, 415 and 422 on routes with a request body; 401 behind `Bearer`; the success status and the declared errors, each described by its messages.
-- **Security.** Routes behind `Bearer` require the `bearer` scheme.
+- **Statuses.** Every status a client can get is documented: 400 and 500 on every route; 406 on routes with a response body; 413, 415 and 422 on routes with a request body; the success status and the declared errors, each described by its messages.
 
 Tool tests:
 
@@ -297,30 +294,6 @@ admin.Route("DELETE", "/admin/stats", resetStats).Use(rateLimit) // this route
 - **Middlewares wrap routes only**: the 404, 405 and `OPTIONS` answers and the document are not wrapped. For a middleware that sees every request, wrap the API itself (see [CORS](#cors)).
 
 A middleware passes values to handlers through the request context (`r.WithContext`), and reports errors in the API's format with `rally.WriteError`.
-
-## Authentication
-
-`rally.Bearer` is a middleware that requires a bearer token (RFC 6750) and gives it to your check, which returns the user. Handlers get the user in an input field of the same type tagged `auth:"bearer"`:
-
-```go
-func checkToken(ctx context.Context, token string) (User, error) {
-	// look the token up; an error means 401
-}
-
-func sayHello(ctx context.Context, in struct {
-	Me User `auth:"bearer"`
-}) (Hello, error) {
-	return Hello{"Hello, " + in.Me.Name}, nil
-}
-
-private := api.Group().Use(rally.Bearer(checkToken))
-private.Route("GET", "/hello", sayHello)
-api.Route("GET", "/health", health) // public: outside the group
-```
-
-- **Without a token**, or with one the check rejects, the request gets a 401 with `WWW-Authenticate`. An error made by `rally.Error` in the check is sent as is: declare it in `Errors`.
-- **Public routes** are the routes outside the group.
-- **The document** lists the `bearer` scheme and the 401 on every route behind it.
 
 ## Recipes
 
@@ -384,7 +357,7 @@ rally serves JSON APIs, and it checks and documents every value a handler reads 
 - **`nullable`.** It was removed from OpenAPI in 3.1. Use a pointer without `omitempty`.
 - **`const`.** Use an `enum` with one value.
 - **`readOnly`, `writeOnly`.** They only document, while a separate type is enforced. Use [one type per direction](#one-type-per-direction).
-- **Authentication other than bearer tokens, CORS, rate limiting, compression, logging.** `net/http` middlewares already do this: see [Middlewares and groups](#middlewares-and-groups), and the [CORS](#cors) recipe.
+- **Authentication, CORS, rate limiting, compression, logging.** `net/http` middlewares already do this: see [Middlewares and groups](#middlewares-and-groups), and the [CORS](#cors) recipe.
 
 ### Left out
 
