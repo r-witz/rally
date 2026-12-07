@@ -354,6 +354,12 @@ func TestRegistrationPanics(t *testing.T) {
 		{"rule on a response header", "the pattern tag has no effect on", routeOutput(outputHandler[struct {
 			ETag string `header:"ETag" pattern:"^a"`
 		}])},
+		{"unexported response header", "is the unexported field loc", routeOutput(outputHandler[struct {
+			loc string `header:"Location"`
+		}])},
+		{"query tag in a response, through an embed with json options", "the query tag has no effect on", routeOutput(outputHandler[struct {
+			pagination `json:",omitempty"`
+		}])},
 		{"rule on an ignored field", "the minLength tag has no effect on", routeBody(bodyHandler[struct {
 			S string `json:"-" minLength:"1"`
 		}])},

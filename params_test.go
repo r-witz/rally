@@ -51,16 +51,16 @@ func problems(w *httptest.ResponseRecorder) []string {
 }
 
 type paramsInput struct {
-	ID     uuid.UUID  `path:"id"`
-	Limit  int        `query:"limit" default:"20" minimum:"1" maximum:"100"`
-	Size   uint8      `query:"size" maximum:"5" default:"0"`
-	Cursor *int       `query:"cursor"`
-	Tags   []string   `query:"tags" maxItems:"3" default:"x,y"`
-	Ex     []int      `query:"ex"`
-	Since  *time.Time `query:"since"`
-	Auth   string     `header:"x-auth"`
-	Flag   bool       `query:"flag" default:"false"`
-	pagination
+	ID         uuid.UUID  `path:"id"`
+	Limit      int        `query:"limit" default:"20" minimum:"1" maximum:"100"`
+	Size       uint8      `query:"size" maximum:"5" default:"0"`
+	Cursor     *int       `query:"cursor"`
+	Tags       []string   `query:"tags" maxItems:"3" default:"x,y"`
+	Ex         []int      `query:"ex"`
+	Since      *time.Time `query:"since"`
+	Auth       string     `header:"x-auth"`
+	Flag       bool       `query:"flag" default:"false"`
+	pagination `json:",omitempty"`
 }
 
 type paramsEcho struct {

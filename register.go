@@ -318,26 +318,22 @@ func (r *Route) compileInput(t reflect.Type) {
 	reg, p := r.core.registry, r.plan
 	reg.input = true
 	defer func() { reg.input = false }()
-	walkFields(t, func(f reflect.StructField, index []int) bool {
-		if in, _ := paramLocation(f); in != 0 {
-			b, d := newParamBinder(r, f, index)
-			for _, other := range p.params {
-				if other.in == b.in && (other.name == b.name || b.key != "" && other.key == b.key) {
-					panic(fmt.Errorf("rally: %s parameter %q of %s is declared twice", inNames[b.in], b.name, r.route))
-				}
+	fields := fieldsOf(t)
+	for _, f := range located[t] {
+		b, d := newParamBinder(r, f, f.Index)
+		for _, other := range p.params {
+			if other.in == b.in && (other.name == b.name || b.key != "" && other.key == b.key) {
+				panic(fmt.Errorf("rally: %s parameter %q of %s is declared twice", inNames[b.in], b.name, r.route))
 			}
-			p.params = append(p.params, b)
-			r.doc.Parameters = append(r.doc.Parameters, d)
-			return false
 		}
-		return embedded(f)
-	})
+		p.params = append(p.params, b)
+		r.doc.Parameters = append(r.doc.Parameters, d)
+	}
 	for _, name := range pathParams(r.path) {
 		if !slices.ContainsFunc(p.params, func(b paramBinder) bool { return b.in == inPath && b.name == name }) {
 			panic(fmt.Errorf("rally: %s: the input has no field tagged path:%q", r.route, name))
 		}
 	}
-	fields := fieldsOf(t)
 	if len(fields) == 0 {
 		return
 	}
@@ -348,24 +344,6 @@ func (r *Route) compileInput(t reflect.Type) {
 	reg.claimBody(t, r.route, "the body of "+r.route, false, false, true)
 	p.bodyDec = compileDecoder(t, nil, nil, false)
 	r.doc.RequestBody = &requestBody{Required: true, Content: jsonContent(reg.schema(t, r.id+"Request"))}
-}
-
-func embedded(f reflect.StructField) bool {
-	return f.Anonymous && f.Type.Kind() == reflect.Struct && f.Tag.Get("json") == ""
-}
-
-func walkFields(t reflect.Type, fn func(f reflect.StructField, index []int) bool) {
-	var walk func(t reflect.Type, base []int)
-	walk = func(t reflect.Type, base []int) {
-		for i := range t.NumField() {
-			f := t.Field(i)
-			index := append(slices.Clip(base), i)
-			if fn(f, index) {
-				walk(f.Type, index)
-			}
-		}
-	}
-	walk(t, nil)
 }
 
 func pathParams(path string) []string {
@@ -385,14 +363,16 @@ func pathParams(path string) []string {
 
 func (r *Route) compileOutput(t reflect.Type) {
 	reg, p, resp := r.core.registry, r.plan, &response{}
-	walkFields(t, func(f reflect.StructField, index []int) bool {
+	hasBody := len(fieldsOf(t)) > 0
+	for _, f := range located[t] {
 		where := t.String() + "." + f.Name
 		name := f.Tag.Get("header")
 		if name == "" {
-			if in, _ := paramLocation(f); in != 0 {
-				panic(fmt.Errorf("rally: the %s tag has no effect on %s, which is in a response", inNames[in], where))
-			}
-			return embedded(f)
+			in, _ := paramLocation(f)
+			panic(fmt.Errorf("rally: the %s tag has no effect on %s, which is in a response", inNames[in], where))
+		}
+		if !f.IsExported() {
+			panic(fmt.Errorf("rally: response header %s of %s is the unexported field %s, which rally cannot read: export it", name, r.route, f.Name))
 		}
 		checkTags(where, f.Tag, responseHeaderTags)
 		key := checkHeaderName(name, where)
@@ -403,11 +383,11 @@ func (r *Route) compileOutput(t reflect.Type) {
 			if f.Type != cookiesType {
 				panic(fmt.Errorf("rally: response header %s of %s must be a []*http.Cookie", name, r.route))
 			}
-			p.setCookie = index
+			p.setCookie = f.Index
 		case kindOf(f.Type) != kindString:
 			panic(fmt.Errorf("rally: response header %s of %s must be a string: format its value in the handler", name, r.route))
 		default:
-			p.headers = append(p.headers, headerWriter{key: key, index: index})
+			p.headers = append(p.headers, headerWriter{key: key, index: f.Index})
 		}
 		if resp.Headers == nil {
 			resp.Headers = map[string]*header{}
@@ -417,10 +397,9 @@ func (r *Route) compileOutput(t reflect.Type) {
 			s.Examples = []any{example}
 		}
 		resp.Headers[name] = &header{Description: f.Tag.Get("description"), Schema: s}
-		return false
-	})
+	}
 	r.success = resp
-	if len(fieldsOf(t)) == 0 {
+	if !hasBody {
 		return
 	}
 	reg.claimBody(t, r.route, "the response of "+r.route, false, false, true)

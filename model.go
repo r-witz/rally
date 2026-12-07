@@ -140,7 +140,7 @@ type field struct {
 
 var (
 	fieldsCache = map[reflect.Type][]*field{}
-	located     = map[reflect.Type]bool{}
+	located     = map[reflect.Type][]reflect.StructField{}
 )
 
 func fieldsOf(root reflect.Type) []*field {
@@ -170,12 +170,13 @@ func fieldsOf(root reflect.Type) []*field {
 					continue
 				}
 			}
-			if sf.Name == "_" || tag == "-" || !sf.IsExported() {
-				checkTags(where, sf.Tag, ignoredTags)
+			if in, _ := paramLocation(sf); in != 0 && sf.Name != "_" {
+				sf.Index = append(slices.Clip(base), i)
+				located[root] = append(located[root], sf)
 				continue
 			}
-			if in, _ := paramLocation(sf); in != 0 {
-				located[root] = true
+			if sf.Name == "_" || tag == "-" || !sf.IsExported() {
+				checkTags(where, sf.Tag, ignoredTags)
 				continue
 			}
 			if name == "" {
