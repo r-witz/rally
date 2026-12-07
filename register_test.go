@@ -289,17 +289,11 @@ func TestRegistrationPanics(t *testing.T) {
 		{"nil handler", "Route got a nil handler", func(api *API) {
 			api.Route(http.MethodGet, "/x", (func(context.Context, struct{}) (struct{}, error))(nil))
 		}},
-		{"method that is not a token", "the method is not a token", func(api *API) {
-			api.Route("PURGE /x", "/x", noop)
+		{"method outside the list", `PURGE /x: unsupported method "PURGE": use GET, HEAD, POST, PUT, PATCH, DELETE, QUERY or OPTIONS`, func(api *API) {
+			api.Route("PURGE", "/x", noop)
 		}},
-		{"misspelled method", `GTE /x: unknown method "GTE", did you mean "GET"?`, func(api *API) {
-			api.Route("GTE", "/x", noop)
-		}},
-		{"lower-case method", `get /x: methods are case-sensitive, did you mean "GET"?`, func(api *API) {
+		{"lower-case method", `unsupported method "get"`, func(api *API) {
 			api.Route("get", "/x", noop)
-		}},
-		{"custom method with a bad path", "PURGE x: the path must start with /", func(api *API) {
-			api.Route("PURGE", "x", noop)
 		}},
 		{"input that is not a struct", "the handler's input and output must be structs", func(api *API) {
 			api.Route(http.MethodGet, "/x", func(context.Context, *int) (struct{}, error) { return struct{}{}, nil })

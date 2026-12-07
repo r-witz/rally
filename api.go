@@ -48,7 +48,6 @@ type core struct {
 
 	operationIDs map[string]string
 	templates    map[string]string
-	methods      []string
 }
 
 var registration sync.Mutex
@@ -68,12 +67,12 @@ func New(config Config) *API {
 	for _, url := range config.Servers {
 		doc.Servers = append(doc.Servers, server{URL: url})
 	}
-	c := &core{mux: http.NewServeMux(), config: config, registry: reg, doc: doc, operationIDs: map[string]string{}, templates: map[string]string{}, methods: slices.Clone(probedMethods)}
+	c := &core{mux: http.NewServeMux(), config: config, registry: reg, doc: doc, operationIDs: map[string]string{}, templates: map[string]string{}}
 	if !config.HideDocs {
 		c.mux.HandleFunc("GET "+openAPIPath, c.serveSpec)
 		c.mux.Handle("GET "+docsPath, docsHandler(config.Title, openAPIPath[1:]))
 	}
-	c.mux.Handle("/", c.notFoundHandler())
+	c.mux.Handle("/", notFoundHandler(c.mux))
 	return &API{root: &Group{core: c}}
 }
 
@@ -122,16 +121,13 @@ func (c *core) serveSpec(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
-func (c *core) notFoundHandler() http.Handler {
+func notFoundHandler(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		registration.Lock()
-		methods := c.methods
-		registration.Unlock()
 		var allowed []string
 		probe := *r
 		for _, m := range methods {
 			probe.Method = m
-			if _, p := c.mux.Handler(&probe); p != "" && p != "/" {
+			if _, p := mux.Handler(&probe); p != "" && p != "/" {
 				allowed = append(allowed, m)
 			}
 		}
@@ -149,11 +145,6 @@ func (c *core) notFoundHandler() http.Handler {
 		}
 		writeProblem(w, newProblem(http.StatusMethodNotAllowed, "method not allowed, see the Allow header"))
 	})
-}
-
-var probedMethods = []string{
-	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
-	http.MethodPatch, http.MethodDelete, "QUERY",
 }
 
 const scalarScript = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.75.1/dist/browser/standalone.js"
