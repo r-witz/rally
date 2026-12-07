@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"html"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -47,6 +48,7 @@ type core struct {
 
 	operationIDs map[string]string
 	templates    map[string]string
+	methods      []string
 }
 
 var registration sync.Mutex
@@ -66,12 +68,12 @@ func New(config Config) *API {
 	for _, url := range config.Servers {
 		doc.Servers = append(doc.Servers, server{URL: url})
 	}
-	c := &core{mux: http.NewServeMux(), config: config, registry: reg, doc: doc, operationIDs: map[string]string{}, templates: map[string]string{}}
+	c := &core{mux: http.NewServeMux(), config: config, registry: reg, doc: doc, operationIDs: map[string]string{}, templates: map[string]string{}, methods: slices.Clone(probedMethods)}
 	if !config.HideDocs {
 		c.mux.HandleFunc("GET "+openAPIPath, c.serveSpec)
-		c.mux.Handle("GET "+docsPath, docsHandler(config.Title, openAPIPath))
+		c.mux.Handle("GET "+docsPath, docsHandler(config.Title, openAPIPath[1:]))
 	}
-	c.mux.Handle("/", notFoundHandler(c.mux))
+	c.mux.Handle("/", c.notFoundHandler())
 	return &API{root: &Group{core: c}}
 }
 
@@ -120,13 +122,16 @@ func (c *core) serveSpec(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
-func notFoundHandler(mux *http.ServeMux) http.Handler {
+func (c *core) notFoundHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		registration.Lock()
+		methods := c.methods
+		registration.Unlock()
 		var allowed []string
 		probe := *r
-		for _, m := range probedMethods {
+		for _, m := range methods {
 			probe.Method = m
-			if _, p := mux.Handler(&probe); p != "" && p != "/" {
+			if _, p := c.mux.Handler(&probe); p != "" && p != "/" {
 				allowed = append(allowed, m)
 			}
 		}
@@ -134,7 +139,10 @@ func notFoundHandler(mux *http.ServeMux) http.Handler {
 			writeProblem(w, newProblem(http.StatusNotFound, "no operation matches this path"))
 			return
 		}
-		w.Header().Set("Allow", strings.Join(append(allowed, http.MethodOptions), ", "))
+		if !slices.Contains(allowed, http.MethodOptions) {
+			allowed = append(allowed, http.MethodOptions)
+		}
+		w.Header().Set("Allow", strings.Join(allowed, ", "))
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
