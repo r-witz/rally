@@ -38,9 +38,8 @@ A handler is `func(context.Context, I) (O, error)`, where `I` and `O` are struct
 
 - **The method** is `"GET"`, `"HEAD"`, `"POST"`, `"PUT"`, `"PATCH"`, `"DELETE"`, `"QUERY"` or `"OPTIONS"`. Any other method panics, lower-case ones included.
 - **The path** is an `http.ServeMux` pattern: `/notes/{id}`, `/files/{path...}`, `/{$}`.
-- **The operation ID** in the document is the handler's name (`getNote`, or `CreateNote` for the method value `store.CreateNote`); generated clients name their methods after it. An anonymous function gets one made from the method and the path: `getNotesById`. Two routes with the same operation ID panic: rename one of the handlers.
-- **The summary** is the operation ID in words (`Get note`), and **the tag** is the first segment of the path, after a version segment such as `v1` (`notes`).
-- **The success status** is 204 when the output has no body (except for `HEAD`), 201 for `POST`, and 200 otherwise.
+- **The operation ID** in the document is made from the method and the path: `getNotesById` for `GET /notes/{id}`, `postNotes` for `POST /notes`. Generated clients name their methods after it. It is unique, since two routes never share a method and a path, and stable as long as the route does not change. Paths that differ only by punctuation, such as `/user-groups` and `/user_groups`, would get the same ID and panic.
+- **The success status** is 200, or 204 when the output has no body (except for `HEAD`). A route that creates sets 201 with `.Status(http.StatusCreated)`.
 
 `Route` returns the route, whose methods can be chained:
 
@@ -58,24 +57,25 @@ A handler is `func(context.Context, I) (O, error)`, where `I` and `O` are struct
 
 ```go
 type ListNotesInput struct {
-	Owner string    `path:"owner"`                             // path parameter, always required
-	Tags  []string  `query:"tag" maxItems:"10"`                // a list: ?tag=a&tag=b
-	Limit int       `query:"limit" default:"20" maximum:"100"` // 20 when absent
-	Since time.Time `query:"since"`                            // RFC 3339
-	Trace string    `header:"X-Trace-Id"`                      // a header
-	Theme string    `cookie:"theme" enum:"light,dark"`         // a cookie
+	Owner string     `path:"owner"`                                    // a path parameter
+	Tags  []string   `query:"tag" maxItems:"10" default:""`            // a list: ?tag=a&tag=b, empty when absent
+	Limit int        `query:"limit" default:"20" maximum:"100"`        // 20 when absent
+	Since *time.Time `query:"since"`                                   // RFC 3339, nil when absent
+	Trace string     `header:"X-Trace-Id"`                             // a header, required
+	Theme string     `cookie:"theme" enum:"light,dark" default:"light"` // a cookie
 }
 ```
 
 - **A parameter** is a string, a boolean, a number, a `time.Time` or an `encoding.TextUnmarshaler` type, such as `uuid.UUID` from the standard `uuid` package or `netip.Addr`. A pointer to one of those is nil when the parameter is absent.
 - **Query parameters** can also be slices, sent as repeated keys.
-- **`required:"true"`** makes a query, header or cookie parameter required.
+- **A parameter is required** unless it has a `default` or is a pointer. A list too: `default:""` makes it empty when absent.
+- **Path parameters** are always required, and each `{name}` of the path needs a field tagged `path:"name"`.
 - **Cookies** are read from the `Cookie` header exactly as sent, without percent-decoding. Cookies that are not parameters are ignored.
 - **Embedded structs** are searched for parameters too, e.g. a shared `Pagination`.
 
 ### Body
 
-The fields of the input without a parameter tag are the properties of the JSON object in the request body:
+The fields of the input tagged `json` are the properties of the JSON object in the request body:
 
 ```go
 type NoteInput struct {
@@ -95,7 +95,8 @@ type UpdateNoteInput struct {
 
 - **A route with body fields requires a body**: an absent body gets a 400, and `null` or anything else than an object a 422.
 - **A field of the body is required** unless it has `omitempty`, `omitzero` or a `default`.
-- **`GET` and `HEAD` routes** have no body: a field without a parameter tag panics, which catches a misspelled tag such as `qeury`.
+- **Every field has a tag** that says where it comes from: `json`, `path`, `query`, `header` or `cookie`. A field without one panics, nested types included. Unexported fields, `_` and fields tagged `json:"-"` are skipped, and take no other tag.
+- **`GET` and `HEAD` routes** have no body: a field tagged `json` panics.
 - **Parameter tags** only work at the top of the input, or in a struct it embeds. In a nested type, they panic.
 
 `PATCH` bodies use pointer fields with `omitempty`: an absent property leaves its field nil.
@@ -111,7 +112,7 @@ type NotePatch struct {
 
 ## Outputs
 
-The fields of the output tagged `header` are response headers; the others are the properties of the JSON object in the response body:
+The fields of the output tagged `header` are response headers, and those tagged `json` the properties of the JSON object in the response body. A field with neither tag panics:
 
 ```go
 type CreatedNote struct {
@@ -153,8 +154,7 @@ A field of struct type cannot be shared this way: give it a type per direction t
 | Tag | On | Notes |
 |---|---|---|
 | `json` | body fields | Name, `omitempty`, `omitzero`. Which fields are required: see [Body](#body). |
-| `default` | body fields, query, header and cookie parameters | Applies when the value is absent. Lists are comma-separated: `default:"a,b"`. |
-| `required:"true"` | query, header and cookie parameters | Path parameters are always required. |
+| `default` | body fields, query, header and cookie parameters | Applies when the value is absent, so the value is optional. Lists are comma-separated: `default:"a,b"`, and `default:""` is an empty list. |
 | `enum:"a,b"` | strings, numbers, text types such as `netip.Addr` | Also checked on responses (see [Outputs](#outputs)). |
 | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` | numbers | Compared exactly, without float rounding. An integer must also fit its Go type. |
 | `multipleOf` | numbers | The tag value is greater than 0. The check is exact: `0.3` is a multiple of `0.1`. |
@@ -192,13 +192,14 @@ Each of these is a panic that says how to fix it, for example:
 rally: unknown tag "minLenght" on main.NoteInput.Title, did you mean "minLength"?
 ```
 
-- **Tags.** Misspelled tags (`minLenght`, `qeury`), unsupported ones (such as `format`, `nullable`, `readOnly`, `const`, `doc` or `examples`), and tags placed where they have no effect. Tags of other libraries are ignored, not rejected: `validate` and `binding` (Gin) are accepted and check nothing.
+- **Tags.** Misspelled tags (`minLenght`, `qeury`), unsupported ones (such as `format`, `nullable`, `readOnly`, `required`, `const` or `examples`), tags placed where they have no effect, and tags rally does not use, such as `validate`, `binding` (Gin) or `db`: the types of handlers are only for rally.
 - **Rules.** Rules that no value can pass (`minimum:"10" maximum:"1"`, `minimum:"200"` on an `int8`, an enum value that breaks `maxLength`), and defaults or examples that break their rules.
 - **Bodies.** A list in a request body without `maxItems`, a map without `maxProperties`, a type used in both directions, body fields on a `GET` or `HEAD` route, parameter tags in a nested type.
-- **Fields.** Unexported fields with a parameter tag.
+- **Fields.** Fields without a `json`, `path`, `query`, `header` or `cookie` tag; unexported fields with a parameter tag.
 - **Headers and cookies.** Invalid header and cookie names; the `Host` and `Cookie` headers (use `cookie:"name"`); a `Set-Cookie` header that is not a `[]*http.Cookie`.
 - **Types.** Unsupported types, such as interfaces, `[]byte`, arrays, maps with non-string keys, or a type with a custom `MarshalJSON`.
-- **Routes.** A method outside that list (`get`, `PURGE`), a path ending with `/`, two paths that differ only by parameter names, two handlers with the same name, a status out of range, an error code that is not camelCase, an error not made by `rally.Error`, `Use` or `Errors` on a group that already has routes.
+- **Configuration.** A `Config` without `Title` or `Version`, a negative `MaxBody`.
+- **Routes.** A path parameter without its field, a method outside that list (`get`, `PURGE`), a path ending with `/`, two paths that differ only by parameter names, two routes with the same operation ID, a status out of range, an error code that is not camelCase, an error not made by `rally.Error`, `Use` or `Errors` on a group that already has routes.
 
 ### At request time
 
@@ -283,11 +284,11 @@ The codes rally sends itself:
 
 ## The OpenAPI document
 
-rally serves the document at `/openapi.json`, and a [Scalar](https://github.com/scalar/scalar) reference page at `/docs`; `Config.HideDocs` serves neither. The page loads Scalar from jsDelivr (pinned version, subresource integrity), so the browser needs internet access. `api.OpenAPI()` returns the document, e.g. to commit it and diff it in CI.
+With `Config.Docs`, rally serves the document at `/openapi.json`, and a [Scalar](https://github.com/scalar/scalar) reference page at `/docs`; without it, neither is served. The page loads Scalar from jsDelivr (pinned version, subresource integrity), so the browser needs internet access. `api.OpenAPI()` returns the document, e.g. to commit it and diff it in CI.
 
 - **Version.** OpenAPI 3.2.1 (JSON Schema 2020-12), checked against the official schema. Every method is documented, `QUERY` included. Some tools do not read OpenAPI 3.2 yet: see the tests below.
-- **Configuration.** `Config` gives the title, version, description and servers.
-- **Names.** Named structs become components (`Page[User]` becomes `PageUser`); anonymous bodies are named after their operation (`CreateNoteRequest`).
+- **Configuration.** `Config` gives the title and the version, both required, and optionally a description and servers.
+- **Names.** Named structs become components (`Page[User]` becomes `PageUser`); anonymous bodies are named after their operation (`PostNotesRequest`).
 - **Schemas.** Request schemas show `required`, rules and defaults as the decoder applies them. Response schemas mark as `required` what is always written. A pointer without `omitempty` is nullable; nil slices and maps are sent as `[]` and `{}`.
 - **Statuses.** Every status a client can get is documented: 400 and 500 on every route; 406 on routes with a response body; 413, 415 and 422 on routes with a request body; the success status and the declared errors, each described by its codes.
 
@@ -342,7 +343,7 @@ Their handlers can call `rally.WriteError` to keep their errors in the same form
 Mount each API under its prefix, and put the prefix in `Config.Servers` so that the document's paths resolve:
 
 ```go
-admin := rally.New(rally.Config{Title: "Admin API", Version: "1.0.0", Servers: []string{"/admin"}})
+admin := rally.New(rally.Config{Title: "Admin API", Version: "1.0.0", Servers: []string{"/admin"}, Docs: true})
 
 mux := http.NewServeMux()
 mux.Handle("/admin/", http.StripPrefix("/admin", admin)) // the document is at /admin/openapi.json, the reference at /admin/docs

@@ -74,7 +74,7 @@ func Example() {
 	notes := &Notes{notes: map[int]Note{}}
 
 	api := rally.New(rally.Config{Title: "Notes", Version: "1.0.0"})
-	api.Route("POST", "/notes", notes.CreateNote)
+	api.Route("POST", "/notes", notes.CreateNote).Status(201)
 	api.Route("GET", "/notes/{id}", notes.GetNote).Errors(ErrNoteNotFound)
 
 	call(api, "POST", "/notes", `{"title":"Groceries"}`)

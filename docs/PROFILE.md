@@ -93,6 +93,7 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 | 5.5 | A cookie parameter whose name appears twice in the `Cookie` header is a 400 (`duplicate`); so is each cookie parameter when the request has several `Cookie` fields (net/http merges the HTTP/2 ones first). | RFC 6265 §4.2.2 (servers SHOULD NOT rely on the order of same-name cookies), §5.4 (a user agent MUST NOT send several `Cookie` fields); RFC 9113 §8.2.3 | S | `TestProtocol`, `TestCookies` | ✅ |
 | 5.6 | A cookie parameter whose value is not a cookie-value is a 400 (`syntax`). Cookies that are not parameters are ignored, whatever they hold: other applications of the host and its parent domains set them too. | RFC 6265 §4.1.1 (cookie-octet excludes space, `"`, `,`, `;`, `\`, controls), §8.5, §8.6 | S | `TestProtocol`, `TestCookies` | ✅ |
 | 5.7 | Cookie parameters are documented with `style: cookie` and their schema. | OAS 3.2.1 Parameter Object (`style: "cookie"` SHOULD be used with `in: "cookie"`) | R | `TestCookies`, `TestProtocol` | ✅ |
+| 5.8 | A query, header or cookie parameter is required unless it has a default or is a pointer: its absence is a 400 (`required`). | OAS 3.2.1 Parameter Object (`required`) | P | `TestParamErrors`, `TestCookies` | ✅ |
 
 ## 6. Content negotiation
 
@@ -150,9 +151,9 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 
 | # | Behaviour | Class | Test | Status |
 |---|---|---|---|---|
-| 11.1 | Misspelled, unsupported or misplaced tags panic, with the fix in the message. | P | `TestRegistrationPanics`, `TestTags` | ✅ |
+| 11.1 | Misspelled, unsupported, misplaced or unused tags panic, and so do fields without a `json`, `path`, `query`, `header` or `cookie` tag, with the fix in the message. | P | `TestRegistrationPanics`, `TestTags` | ✅ |
 | 11.2 | Rules that no value can pass panic. | P | `TestRegistrationPanics` | ✅ |
 | 11.3 | Every list in a request body needs `maxItems`, every map `maxProperties`. | P | `TestRegistrationPanics` | ✅ |
 | 11.4 | A struct type is used in requests or in responses, not both. | P | `TestOneDirectionPerType` | ✅ |
-| 11.5 | Two routes whose handlers have the same name panic, since the name is the operation ID; the message says to rename one. | P | `TestRegistrationPanics` | ✅ |
+| 11.5 | The operation ID is made from the method and the path (`getNotesById`); two routes that would get the same one panic, and the message says to rename a path. | P | `TestRegistrationPanics` | ✅ |
 | 11.6 | A handler error whose status the route does not declare with `Errors` is logged and sent as a 500. | P | `TestErrors` | ✅ |

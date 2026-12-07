@@ -57,7 +57,7 @@ func TestJSONSchemaSuite(t *testing.T) {
 			skipped[c.skip] += len(c.tests)
 			continue
 		}
-		api := rally.New(rally.Config{})
+		api := rally.New(rally.Config{Title: "T", Version: "1"})
 		path := fmt.Sprintf("/c/%d", i)
 		if msg := registers(func() { c.register(api, path) }); msg != "" {
 			for range c.tests {

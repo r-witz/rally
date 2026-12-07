@@ -31,10 +31,10 @@ How rally works, for contributors. The [README](../README.md) and the [guide](GU
 
 `Group.Route` takes the registration mutex and runs `register`, which:
 
-1. checks the method and the path, and derives the operation ID from the handler's name (`runtime.FuncForPC`);
+1. checks the method and the path, and makes the operation ID from them (`getNotesById`);
 2. builds the middleware chain, the API's first;
-3. walks the input struct (`compileInput`): fields with a parameter tag become `paramBinder`s, and the other fields (`fieldsOf` skips the located ones) get a decoder of the whole input, a request schema and a claim of their types as request types;
-4. walks the output struct (`compileOutput`): `header` fields become response headers, and the other fields get an encoder and a response schema;
+3. walks the input struct (`compileInput`): fields with a parameter tag become `paramBinder`s, and the fields tagged `json` (`fieldsOf` skips the located ones, and panics on a field without a tag) get a decoder of the whole input, a request schema and a claim of their types as request types;
+4. walks the output struct (`compileOutput`): `header` fields become response headers, and the fields tagged `json` get an encoder and a response schema;
 5. documents every status the route can send, and registers the handler on the API's internal mux.
 
 The route keeps its handler behind an `entry`, so that `Route.Use` can rebuild the chain after `register`. Tags are checked against the table for their place (`fieldTags`, `responseHeaderTags`, `paramTags`...), so a tag where it has no effect panics. `default` and `example` are rendered to JSON by one function (`jsonValue`) and checked against the rules of their field or parameter. Decoders, encoders and field lists are cached per type. A failed build is removed from the cache, so a recovered panic leaves no half-built entry.

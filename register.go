@@ -6,11 +6,9 @@ import (
 	"maps"
 	"net/http"
 	"reflect"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 )
 
 // Group is a set of routes sharing middlewares and declared errors. A route
@@ -81,17 +79,18 @@ func declare(where string, errs []error) []*problem {
 // parameter, "/files/{path...}" for the rest of the path, "/{$}" for the root
 // alone.
 //
-// The input's fields tagged path, query, header or cookie are
-// parameters, `path:"id"`; its other fields are the properties of the JSON
-// object in the request body. The output's fields tagged header are response
+// The input's fields tagged path, query, header or cookie are parameters,
+// `path:"id"`; its fields tagged json are the properties of the JSON object
+// in the request body. The output's fields tagged header are response
 // headers, `header:"ETag"` (a []*http.Cookie field tagged
-// `header:"Set-Cookie"` sets cookies); its other fields are the properties
-// of the JSON object in the response body.
+// `header:"Set-Cookie"` sets cookies); its fields tagged json are the
+// properties of the JSON object in the response body. A field without one of
+// these tags panics.
 //
-// The handler's name is the operation's ID in the document, which generated
-// clients name their methods after: an anonymous function gets one made from
-// the method and the path. The success status is 204 when the output has no
-// body, 201 for POST, 200 otherwise: Route.Status changes it.
+// The operation's ID in the document, which generated clients name their
+// methods after, is made from the method and the path: getNotesById for
+// GET /notes/{id}. The success status is 204 when the output has no body, 200
+// otherwise: Route.Status changes it, e.g. to 201 for a route that creates.
 //
 // Everything is analyzed here, once: misconfigurations panic at startup, and
 // requests only go through precompiled functions.
@@ -99,8 +98,7 @@ func (g *Group) Route[I, O any](method, path string, handler func(context.Contex
 	if handler == nil {
 		panic("rally: Route got a nil handler")
 	}
-	name := runtime.FuncForPC(reflect.ValueOf(handler).Pointer()).Name()
-	return g.core.register(g, method, path, name, reflect.TypeFor[I](), reflect.TypeFor[O](), func(p *plan) http.Handler {
+	return g.core.register(g, method, path, reflect.TypeFor[I](), reflect.TypeFor[O](), func(p *plan) http.Handler {
 		return &operationHandler[I, O]{plan: p, handler: handler}
 	})
 }
@@ -201,7 +199,7 @@ var methods = []string{
 	http.MethodPatch, http.MethodDelete, "QUERY", http.MethodOptions,
 }
 
-func (c *core) register(g *Group, method, path, funcName string, in, out reflect.Type, newOp func(*plan) http.Handler) *Route {
+func (c *core) register(g *Group, method, path string, in, out reflect.Type, newOp func(*plan) http.Handler) *Route {
 	registration.Lock()
 	defer registration.Unlock()
 	if method == "" || path == "" {
@@ -218,9 +216,9 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 	case in.Kind() != reflect.Struct || out.Kind() != reflect.Struct:
 		panic(fmt.Errorf("rally: %s: the handler's input and output must be structs", route))
 	}
-	id := operationID(funcName, method, path)
+	id := operationID(method, path)
 	if prev, ok := c.operationIDs[id]; ok {
-		panic(fmt.Errorf("rally: %s: its handler's name %q is already the operation ID of %s: rename one of them", route, id, prev))
+		panic(fmt.Errorf("rally: %s: its operation ID %q, made from the method and the path, is already the one of %s: rename one of the paths", route, id, prev))
 	}
 
 	var middlewares []func(http.Handler) http.Handler
@@ -239,16 +237,13 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 
 	reg := c.registry
 	reg.claims = map[reflect.Type]typeUse{}
-	doc := &opDoc{OperationID: id, Summary: summary(id), Tags: tags(path), Responses: map[string]*response{}}
+	doc := &opDoc{OperationID: id, Responses: map[string]*response{}}
 	p := &plan{maxBody: c.config.MaxBody}
 	p.compileInput(reg, info, doc, in)
 	p.compileOutput(reg, info, doc, out)
 	status := http.StatusOK
-	switch {
-	case !p.hasOut && method != http.MethodHead:
+	if !p.hasOut && method != http.MethodHead {
 		status = http.StatusNoContent
-	case method == http.MethodPost:
-		status = http.StatusCreated
 	}
 	p.setStatus(route, doc, status)
 	r := &Route{opInfo: info, core: c, plan: p, doc: doc, entry: e, messages: map[int][]string{}}
@@ -274,9 +269,6 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 		panic(fmt.Errorf("rally: %s: OpenAPI cannot tell %s and %s apart, which differ only by parameter names: use the same names", route, docPath, other))
 	}
 	docMethod := strings.ToLower(method)
-	if other := c.doc.Paths[docPath][docMethod]; other != nil {
-		panic(fmt.Errorf("rally: %s: OpenAPI documents it as %s %s, like operation %q", route, method, docPath, other.OperationID))
-	}
 	c.mux.Handle(route, h)
 	c.templates[template] = docPath
 	if c.doc.Paths[docPath] == nil {
@@ -326,16 +318,7 @@ func (p *plan) setStatus(route string, doc *opDoc, code int) {
 	p.defaultStatus = code
 }
 
-func operationID(funcName, method, path string) string {
-	name := funcName[strings.LastIndexByte(funcName, '/')+1:]
-	name = strings.TrimSuffix(strings.TrimSuffix(name, "-fm"), "[...]")
-	parts := strings.Split(name, ".")[1:]
-	anonymous := slices.ContainsFunc(parts, func(s string) bool {
-		return strings.Trim(strings.TrimPrefix(s, "func"), "0123456789") == ""
-	})
-	if !anonymous {
-		return parts[len(parts)-1]
-	}
+func operationID(method, path string) string {
 	var b strings.Builder
 	b.WriteString(strings.ToLower(method))
 	for seg := range strings.SplitSeq(path, "/") {
@@ -348,39 +331,6 @@ func operationID(funcName, method, path string) string {
 		b.WriteString(pascal(seg))
 	}
 	return b.String()
-}
-
-func summary(id string) string {
-	var words []string
-	start := 0
-	rs := []rune(id)
-	for i := 1; i < len(rs); i++ {
-		if unicode.IsUpper(rs[i]) && (!unicode.IsUpper(rs[i-1]) || i+1 < len(rs) && unicode.IsLower(rs[i+1])) {
-			words = append(words, string(rs[start:i]))
-			start = i
-		}
-	}
-	words = append(words, string(rs[start:]))
-	for i, w := range words {
-		if strings.ToUpper(w) != w {
-			words[i] = strings.ToLower(w)
-		}
-	}
-	s := strings.Join(words, " ")
-	return strings.ToUpper(s[:1]) + s[1:]
-}
-
-func tags(path string) []string {
-	for seg := range strings.SplitSeq(path, "/") {
-		switch {
-		case seg == "" || seg[0] == 'v' && len(seg) > 1 && strings.Trim(seg[1:], "0123456789") == "":
-		case strings.HasPrefix(seg, "{"):
-			return nil
-		default:
-			return []string{seg}
-		}
-	}
-	return nil
 }
 
 var cookiesType = reflect.TypeFor[[]*http.Cookie]()
@@ -409,12 +359,8 @@ func (p *plan) compileInput(reg *registry, info *opInfo, doc *opDoc, t reflect.T
 		return embedded(f)
 	})
 	for _, name := range pathParams(info.path) {
-		found := false
-		for _, b := range p.params {
-			found = found || (b.in == inPath && b.name == name)
-		}
-		if !found {
-			doc.Parameters = append(doc.Parameters, &param{Name: name, In: "path", Required: true, Schema: &schema{Type: "string"}})
+		if !slices.ContainsFunc(p.params, func(b paramBinder) bool { return b.in == inPath && b.name == name }) {
+			panic(fmt.Errorf("rally: %s: the input has no field tagged path:%q", info.route, name))
 		}
 	}
 	fields := fieldsOf(t)
@@ -422,7 +368,7 @@ func (p *plan) compileInput(reg *registry, info *opInfo, doc *opDoc, t reflect.T
 		return
 	}
 	if info.method == http.MethodGet || info.method == http.MethodHead {
-		panic(fmt.Errorf("rally: %s: %s.%s has no parameter tag, so it is in the request body, which %s requests do not have: tag it path, query, header or cookie",
+		panic(fmt.Errorf("rally: %s: %s.%s is tagged json, so it is in the request body, which %s requests do not have: tag it path, query, header or cookie",
 			info.route, t, fields[0].goName, info.method))
 	}
 	reg.claimBody(t, info.route, "the body of "+info.route, false, false, true)

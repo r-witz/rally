@@ -12,7 +12,8 @@ import (
 
 // Config configures an API and the top of its OpenAPI document.
 type Config struct {
-	// Title, Version and Description head the OpenAPI document.
+	// Title, Version and Description head the OpenAPI document. Title and
+	// Version are required.
 	Title       string
 	Version     string
 	Description string
@@ -20,9 +21,9 @@ type Config struct {
 	// Servers lists the URLs the API is served at, for the document.
 	Servers []string
 
-	// HideDocs stops serving the document at /openapi.json and its reference
-	// at /docs. API.OpenAPI still returns it.
-	HideDocs bool
+	// Docs serves the document at /openapi.json and its reference at /docs.
+	// API.OpenAPI returns it either way.
+	Docs bool
 
 	// MaxBody limits request bodies, in bytes. Zero means 1 MiB.
 	MaxBody int64
@@ -52,11 +53,17 @@ type core struct {
 
 var registration sync.Mutex
 
-// New creates an API. Requests that match no route get an error in the
-// API's format: a 405 with the Allow header when the path exists with other
+// New creates an API. It panics when config has no Title or Version, or a
+// negative MaxBody. Requests that match no route get an error in the API's
+// format: a 405 with the Allow header when the path exists with other
 // methods, a 404 otherwise.
 func New(config Config) *API {
-	if config.MaxBody == 0 {
+	switch {
+	case config.Title == "" || config.Version == "":
+		panic("rally: Config needs a Title and a Version, which head the OpenAPI document")
+	case config.MaxBody < 0:
+		panic("rally: Config.MaxBody must be positive, or zero for 1 MiB")
+	case config.MaxBody == 0:
 		config.MaxBody = defaultMaxBody
 	}
 	reg := newRegistry()
@@ -68,7 +75,7 @@ func New(config Config) *API {
 		doc.Servers = append(doc.Servers, server{URL: url})
 	}
 	c := &core{mux: http.NewServeMux(), config: config, registry: reg, doc: doc, operationIDs: map[string]string{}, templates: map[string]string{}}
-	if !config.HideDocs {
+	if config.Docs {
 		c.mux.HandleFunc("GET "+openAPIPath, c.serveSpec)
 		c.mux.Handle("GET "+docsPath, docsHandler(config.Title, openAPIPath[1:]))
 	}

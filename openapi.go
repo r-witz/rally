@@ -29,9 +29,7 @@ type components struct {
 
 type opDoc struct {
 	OperationID string               `json:"operationId"`
-	Summary     string               `json:"summary,omitempty"`
 	Description string               `json:"description,omitempty"`
-	Tags        []string             `json:"tags,omitempty"`
 	Parameters  []*param             `json:"parameters,omitempty"`
 	RequestBody *requestBody         `json:"requestBody,omitempty"`
 	Responses   map[string]*response `json:"responses"`

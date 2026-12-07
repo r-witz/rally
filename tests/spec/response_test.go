@@ -41,7 +41,7 @@ func TestResponsesMatchDocument(t *testing.T) {
 			Tags: []string{"", "é"}, Labels: map[string]string{"": "x"}, Inner: &respInner{"n"}, Items: []respInner{{}}, ByName: map[string]respInner{"k": {}}, Note: "n", Optional: &one},
 		{At: time.Date(1900, 1, 1, 0, 0, 0, 0, time.FixedZone("LMT", 561)), Count: 1<<63 - 1, Ratio: -1e-45},
 	}
-	api := rally.New(rally.Config{})
+	api := rally.New(rally.Config{Title: "T", Version: "1"})
 	for i := range bodies {
 		api.Route(http.MethodGet, fmt.Sprintf("/r/%d", i), func(context.Context, struct{}) (respBody, error) {
 			return bodies[i], nil

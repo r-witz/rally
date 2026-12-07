@@ -16,13 +16,13 @@ import (
 )
 
 type protoIn struct {
-	Tags []string `query:"tag" maxItems:"5"`
-	N    int      `query:"n"`
-	F    float64  `query:"f"`
-	S    string   `query:"s" description:"Any text." example:"a b"`
-	B    bool     `query:"b"`
-	H    string   `header:"X-Thing"`
-	C    string   `cookie:"c"`
+	Tags []string `query:"tag" maxItems:"5" default:""`
+	N    int      `query:"n" default:"0"`
+	F    float64  `query:"f" default:"0"`
+	S    string   `query:"s" default:"" description:"Any text." example:"a b"`
+	B    bool     `query:"b" default:"false"`
+	H    string   `header:"X-Thing" default:""`
+	C    string   `cookie:"c" default:""`
 }
 
 type protoOut struct {
@@ -54,7 +54,7 @@ type protoBodyOut struct {
 }
 
 func protoAPI() *rally.API {
-	api := rally.New(rally.Config{MaxBody: 1000})
+	api := rally.New(rally.Config{Title: "T", Version: "1", MaxBody: 1000})
 	api.Route(http.MethodGet, "/q", func(_ context.Context, in protoIn) (protoOut, error) {
 		return protoOut(in), nil
 	})
@@ -118,7 +118,7 @@ func TestProtocol(t *testing.T) {
 		{row: "4.1", method: "GET", target: "/q?s=a+b%2Bc", status: 200, want: `"s":"a b+c"`},
 		{row: "5.1", method: "GET", target: "/p/a%20b%2Fc+d", status: 200, want: `"id":"a b/c+d"`},
 		{row: "6.1", method: "POST", target: "/b", ct: "application/xml", body: `{"age":1}`, status: 415},
-		{row: "6.3", method: "POST", target: "/b", ct: "application/json; charset=latin1", body: `{"age":1}`, status: 201},
+		{row: "6.3", method: "POST", target: "/b", ct: "application/json; charset=latin1", body: `{"age":1}`, status: 200},
 		{row: "9.2", method: "GET", target: "/q?n=x", status: 400, want: `"in":"query","parameter":"n"`},
 		{row: "4.2", method: "GET", target: "/q?tag=a&tag=b,c", status: 200, want: `"tags":["a","b,c"]`},
 		{row: "4.2", method: "GET", target: "/q?tag%5B%5D=a", status: 400, want: `"code":"additionalProperties"`},
@@ -142,16 +142,16 @@ func TestProtocol(t *testing.T) {
 		{row: "5.6", method: "GET", target: "/q", header: map[string][]string{"Cookie": {"x=a b; c=ok"}}, status: 200, want: `"c":"ok"`},
 		{row: "5.6", method: "GET", target: "/q", header: map[string][]string{"Cookie": {"c=a b"}}, status: 400, want: `"in":"cookie","parameter":"c"`},
 		{row: "6.1", method: "POST", target: "/b", ct: "text/plain", body: `{"age":1}`, status: 415},
-		{row: "6.1", method: "POST", target: "/b", ct: "application/merge-patch+json", body: `{"age":1}`, status: 201},
+		{row: "6.1", method: "POST", target: "/b", ct: "application/merge-patch+json", body: `{"age":1}`, status: 200},
 		{row: "6.2", method: "POST", target: "/b", body: `{"age":1}`, status: 415},
-		{row: "6.3", method: "POST", target: "/b", ct: "application/json; charset=utf-8", body: `{"age":1}`, status: 201},
+		{row: "6.3", method: "POST", target: "/b", ct: "application/json; charset=utf-8", body: `{"age":1}`, status: 200},
 		{row: "6.4", method: "GET", target: "/q", header: map[string][]string{"Accept": {"text/html"}}, status: 406},
 		{row: "6.4", method: "GET", target: "/q", header: map[string][]string{"Accept": {"text/html,*/*;q=0.8"}}, status: 200},
 		{row: "7.1", method: "DELETE", target: "/q", status: 405, want: "Allow: GET, HEAD, OPTIONS"},
 		{row: "7.2", method: "HEAD", target: "/q", status: 200},
 		{row: "7.3", method: "OPTIONS", target: "/b", status: 204, want: "Allow: POST, OPTIONS"},
 		{row: "8.2", method: "GET", target: "/lmt", status: 200, want: `"t":"1900-01-01T00:00:00Z"`},
-		{row: "2.1", method: "POST", target: "/b", ct: "application/json", body: `{"age":36.0}`, status: 201, want: `{"age":36}`},
+		{row: "2.1", method: "POST", target: "/b", ct: "application/json", body: `{"age":36.0}`, status: 200, want: `{"age":36}`},
 		{row: "2.1", method: "POST", target: "/b", ct: "application/json", body: `{"age":3.65e1}`, status: 422, want: `"code":"type"`},
 		{row: "2.2", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"f":1e400}`, status: 422, deviation: "2.2"},
 		{row: "2.2", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"g":1e39}`, status: 422, deviation: "2.2"},
@@ -163,13 +163,13 @@ func TestProtocol(t *testing.T) {
 		{row: "1.9", method: "POST", target: "/b", ct: "application/json", body: `{"age":null}`, status: 422, want: `"code":"type"`},
 		{row: "1.10", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"name":"` + strings.Repeat("x", 1000) + `"}`, status: 413},
 		{row: "1.11", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"list":[` + strings.Repeat(`"x",`, 150) + `1]}`, status: 422, want: strings.Repeat(`"code":"type"`, 1)},
-		{row: "3.9", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"id":"123E4567-E89B-12D3-A456-426614174000"}`, status: 201, want: `"id":"123e4567-e89b-12d3-a456-426614174000"`},
+		{row: "3.9", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"id":"123E4567-E89B-12D3-A456-426614174000"}`, status: 200, want: `"id":"123e4567-e89b-12d3-a456-426614174000"`},
 		{row: "3.9", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"id":"{123e4567-e89b-12d3-a456-426614174000}"}`, status: 422, want: `"code":"format"`},
 		{row: "3.9", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"id":"urn:uuid:123e4567-e89b-12d3-a456-426614174000"}`, status: 422, want: `"code":"format"`},
 		{row: "3.9", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"id":"123e4567e89b12d3a456426614174000"}`, status: 422, want: `"code":"format"`},
 		{row: "9.4", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"name":"secret"}`, status: 422, want: `"code":"maxLength"`},
 		{row: "7.4", method: "QUERY", target: "/search", ct: "application/json", body: `{"age":3}`, status: 200, want: `"age":3`},
-		{row: "6.5", method: "POST", target: "/b", ct: "application/json", body: `{"age":1}`, status: 201, want: `"age":1`},
+		{row: "6.5", method: "POST", target: "/b", ct: "application/json", body: `{"age":1}`, status: 200, want: `"age":1`},
 		{row: "9.1", method: "POST", target: "/b", ct: "application/json", body: `{"age":"x"}`, status: 422, want: `"pointer":"/age"`},
 	} {
 		r := httptest.NewRequest(c.method, c.target, strings.NewReader(c.body))

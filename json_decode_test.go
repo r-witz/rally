@@ -63,15 +63,17 @@ func (u upperText) MarshalText() ([]byte, error) { return []byte(strings.ToUpper
 
 func TestDecodeEdges(t *testing.T) {
 	type s struct {
-		T  time.Time       `json:"t"`
-		C  code            `json:"c" maxLength:"3"`
-		U  upperText       `json:"u"`
-		B  *bool           `json:"b,omitempty"`
-		F  *float64        `json:"f,omitempty"`
-		L  *[]int          `json:"l,omitempty"`
-		M  map[string]int  `json:"m"`
-		S  struct{ X int } `json:"s"`
-		UI []uint          `json:"ui" uniqueItems:"true"`
+		T time.Time      `json:"t"`
+		C code           `json:"c" maxLength:"3"`
+		U upperText      `json:"u"`
+		B *bool          `json:"b,omitempty"`
+		F *float64       `json:"f,omitempty"`
+		L *[]int         `json:"l,omitempty"`
+		M map[string]int `json:"m"`
+		S struct {
+			X int `json:"X"`
+		} `json:"s"`
+		UI []uint `json:"ui" uniqueItems:"true"`
 	}
 	for in, want := range map[string][]string{
 		`{"t":1,"c":"abc","u":"x","m":{},"s":{"X":1},"ui":[]}`:                                               {"body/t: type string"},
@@ -290,7 +292,7 @@ type kitchen struct {
 	EmptyNegZ float64             `json:"empty_neg_zero,omitempty"`
 	Dash      int                 `json:"-,"`
 	Skip      int                 `json:"-"`
-	NoTag     string
+	NoTag     string              `json:"NoTag"`
 	unexp     int
 }
 
@@ -878,7 +880,7 @@ func (x *textType) UnmarshalText(b []byte) error {
 
 type Embedded struct {
 	E1 string `json:"e1"`
-	E2 int
+	E2 int    `json:"E2"`
 }
 
 const complexReq = `{"string": "Benchmark", "int": 100, "float": 0.1, "bool": true, "time": "2023-01-01T00:00:00Z", "slice": ["a"], "sub": {"id": 1, "name": "SubItem"}, "sub_slice": [{"id": 1, "name": "Item"}], "map": {"k": {"id": 1, "name": "val"}}}`

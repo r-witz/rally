@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/danielgtaylor/huma/v2 v2.40.0
 	github.com/gin-gonic/gin v1.12.0
+	github.com/go-playground/validator/v10 v10.30.5
 	github.com/r-witz/rally v0.0.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 )
@@ -18,7 +19,6 @@ require (
 	github.com/gin-contrib/sse v1.1.2 // indirect
 	github.com/go-playground/locales v0.14.2 // indirect
 	github.com/go-playground/universal-translator v0.18.2 // indirect
-	github.com/go-playground/validator/v10 v10.30.5 // indirect
 	github.com/goccy/go-json v0.11.2 // indirect
 	github.com/goccy/go-yaml v1.19.2 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect

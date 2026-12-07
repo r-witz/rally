@@ -12,18 +12,10 @@ import (
 
 func TestOpenAPIDocumentation(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodGet, "/a/{x}/{y}", func(ctx context.Context, in struct {
-		X int `path:"x"`
-	}) (struct {
-		L []string `json:"l"`
-	}, error) {
-		return struct {
-			L []string `json:"l"`
-		}{}, nil
-	}).Errors(Error(404, "noA"))
+	api.Route(http.MethodGet, "/a/{x}/{y}", getAByXByY).Errors(Error(404, "noA"))
 	op := docOf(api).Paths["/a/{x}/{y}"]["get"]
 	if len(op.Parameters) != 2 || op.Parameters[1].Name != "y" || op.Parameters[1].In != "path" {
-		t.Errorf("undeclared path parameter not documented: %+v", op.Parameters)
+		t.Errorf("path parameters: %+v", op.Parameters)
 	}
 	if codes := slices.Sorted(maps.Keys(op.Responses)); !slices.Equal(codes, []string{"200", "400", "404", "406", "500"}) {
 		t.Errorf("responses %v", codes)
@@ -58,15 +50,7 @@ type describedOutput struct {
 func TestDescriptionsExamplesAndResponseEnums(t *testing.T) {
 	logs := captureLogs(t)
 	api := newAPI()
-	var reply describedOutput
-	api.Route(http.MethodPost, "/pets/{id}", func(ctx context.Context, in struct {
-		ID    int   `path:"id" description:"The pet ID." example:"7"`
-		Level level `query:"level" default:"high" example:"low"`
-		kindFields
-		Tags []string `json:"tags,omitempty" maxItems:"2" enum:"a,b" example:"a,b"`
-	}) (describedOutput, error) {
-		return reply, nil
-	}).Status(http.StatusOK)
+	api.Route(http.MethodPost, "/pets/{id}", postPetsById).Status(http.StatusOK)
 	b, err := api.OpenAPI()
 	if err != nil {
 		t.Fatal(err)
@@ -102,3 +86,25 @@ func TestDescriptionsExamplesAndResponseEnums(t *testing.T) {
 		}
 	}
 }
+
+func getAByXByY(ctx context.Context, in struct {
+	X int    `path:"x"`
+	Y string `path:"y"`
+}) (struct {
+	L []string `json:"l"`
+}, error) {
+	return struct {
+		L []string `json:"l"`
+	}{}, nil
+}
+
+func postPetsById(ctx context.Context, in struct {
+	ID    int   `path:"id" description:"The pet ID." example:"7"`
+	Level level `query:"level" default:"high" example:"low"`
+	kindFields
+	Tags []string `json:"tags,omitempty" maxItems:"2" enum:"a,b" example:"a,b"`
+}) (describedOutput, error) {
+	return reply, nil
+}
+
+var reply describedOutput
