@@ -64,7 +64,7 @@ var jsonImplementationDefined = map[string]bool{
 }
 
 func TestJSONTestSuite(t *testing.T) {
-	api := rally.New(rally.Config{})
+	api := rally.New(rally.Config{Title: "T", Version: "1"})
 	api.Route(http.MethodPost, "/doc", func(context.Context, struct {
 		B bool `json:"b"`
 	}) (struct{}, error) {

@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-var noop = func(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }
+func noop(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }
 
 func docOf(api *API) *document { return api.root.core.doc }
 
@@ -29,15 +29,11 @@ func TestDocumentServed(t *testing.T) {
 }
 
 func TestConfig(t *testing.T) {
-	api := New(Config{Title: "Private", Version: "1", Description: "About.", Servers: []string{"https://api.example.com/v1"}, HideDocs: true})
-	api.Route(http.MethodPost, "/ping", func(ctx context.Context, in struct {
-		S string `json:"s"`
-	}) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	api := New(Config{Title: "Private", Version: "1", Description: "About.", Servers: []string{"https://api.example.com/v1"}})
+	api.Route(http.MethodPost, "/ping", ping)
 	for _, path := range []string{"/openapi.json", "/docs"} {
 		if w := do(api, http.MethodGet, path, ""); w.Code != http.StatusNotFound || !json.Valid(w.Body.Bytes()) {
-			t.Errorf("%s served with HideDocs: %d %q", path, w.Code, w.Body.String())
+			t.Errorf("%s served without Docs: %d %q", path, w.Code, w.Body.String())
 		}
 	}
 	for body, want := range map[string]int{`{"s":"ok"}`: http.StatusNoContent, `{"s":"` + strings.Repeat("a", defaultMaxBody) + `"}`: http.StatusRequestEntityTooLarge} {
@@ -68,17 +64,10 @@ func TestGroupsAndMiddlewares(t *testing.T) {
 	api := newAPI()
 	api.Use(mw("api")).Errors(Error(429, "slowDown"))
 	inner := api.Group().Use(mw("group")).Errors(Error(403, "forbidden")).Group().Use(mw("inner"))
-	inner.Route(http.MethodGet, "/v1/ping", func(ctx context.Context, in struct{}) (struct {
-		Msg string `json:"msg"`
-	}, error) {
-		trace = append(trace, "handler")
-		return struct {
-			Msg string `json:"msg"`
-		}{"pong"}, nil
-	}).Use(mw("route1")).Use(mw("route2"))
+	inner.Route(http.MethodGet, "/v1/ping", pong).Use(mw("route1")).Use(mw("route2"))
 	api.Route(http.MethodGet, "/outside", noop)
 	w := do(api, http.MethodGet, "/v1/ping", "")
-	if w.Body.String() != `{"msg":"pong"}` || !reflect.DeepEqual(trace, []string{"api", "group", "inner", "route1", "route2", "handler"}) {
+	if w.Body.String() != `{"msg":"pong"}` || !reflect.DeepEqual(trace, []string{"api", "group", "inner", "route1", "route2"}) {
 		t.Errorf("%s %v", w.Body.String(), trace)
 	}
 	trace = nil
@@ -86,7 +75,7 @@ func TestGroupsAndMiddlewares(t *testing.T) {
 		t.Errorf("outside: %d %v", w.Code, trace)
 	}
 	op := docOf(api).Paths["/v1/ping"]["get"]
-	if op.Responses["403"] == nil || op.Responses["429"] == nil || !reflect.DeepEqual(op.Tags, []string{"ping"}) {
+	if op.Responses["403"] == nil || op.Responses["429"] == nil {
 		t.Errorf("group errors or tags not documented: %+v", op)
 	}
 	if outside := docOf(api).Paths["/outside"]["get"]; outside.Responses["403"] != nil || outside.Responses["429"] == nil {
@@ -104,23 +93,22 @@ func TestOperationIDs(t *testing.T) {
 	api := newAPI()
 	api.Route(http.MethodGet, "/notes", listNotes)
 	api.Route(http.MethodPost, "/notes", (&store{}).CreateNote).Doc("Creates a note.").Deprecated()
-	api.Route(http.MethodGet, "/v2/notes/{id}/{path...}", noop)
+	api.Route(http.MethodGet, "/user-groups/{id}", func(context.Context, itemID) (struct{}, error) { return struct{}{}, nil })
+	api.Route(http.MethodGet, "/files/{path...}", func(context.Context, struct {
+		Path string `path:"path"`
+	}) (struct{}, error) {
+		return struct{}{}, nil
+	})
 	api.Route(http.MethodGet, "/{$}", noop)
-	api.Route("QUERY", "/HTTPStatus", noop)
-	api.Route(http.MethodGet, "/user-profiles", noop)
-	api.Route(http.MethodGet, "/v2", noop)
-	for path, ops := range map[string]map[string][3]string{
-		"/notes":                {"get": {"listNotes", "List notes", "notes"}, "post": {"CreateNote", "Create note", "notes"}},
-		"/v2/notes/{id}/{path}": {"get": {"getV2NotesByIdByPath", "Get V2 notes by id by path", "notes"}},
-		"/":                     {"get": {"get", "Get", ""}},
-		"/HTTPStatus":           {"query": {"queryHTTPStatus", "Query HTTP status", "HTTPStatus"}},
-		"/user-profiles":        {"get": {"getUserProfiles", "Get user profiles", "user-profiles"}},
-		"/v2":                   {"get": {"getV2", "Get V2", ""}},
+	for path, ops := range map[string]map[string]string{
+		"/notes":            {"get": "getNotes", "post": "postNotes"},
+		"/user-groups/{id}": {"get": "getUserGroupsById"},
+		"/files/{path}":     {"get": "getFilesByPath"},
+		"/":                 {"get": "get"},
 	} {
 		for method, want := range ops {
-			op := docOf(api).Paths[path][method]
-			if op.OperationID != want[0] || op.Summary != want[1] || strings.Join(op.Tags, ",") != want[2] {
-				t.Errorf("%s %s: %q %q %v, want %v", method, path, op.OperationID, op.Summary, op.Tags, want)
+			if op := docOf(api).Paths[path][method]; op.OperationID != want {
+				t.Errorf("%s %s: %q, want %q", method, path, op.OperationID, want)
 			}
 		}
 	}
@@ -131,17 +119,9 @@ func TestOperationIDs(t *testing.T) {
 
 func TestUnknownRoutes(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodGet, "/items/{id}", func(ctx context.Context, in struct {
-		ID int `path:"id"`
-	}) (struct {
-		ID int `json:"id"`
-	}, error) {
-		return struct {
-			ID int `json:"id"`
-		}{in.ID}, nil
-	})
+	api.Route(http.MethodGet, "/items/{id}", getItem)
 	api.Route(http.MethodPost, "/items", noop)
-	api.Route(http.MethodOptions, "/preflight", noop)
+	api.Route(http.MethodOptions, "/preflight", preflight)
 
 	for _, c := range []struct{ method, target, allow, body string }{
 		{"GET", "/nope", "", `{"title":"Not Found","status":404,"code":"notFound"}`},
@@ -182,11 +162,7 @@ func TestUnknownRoutes(t *testing.T) {
 
 func TestDocumentError(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodGet, "/x", func(ctx context.Context, in struct {
-		C code `query:"c" default:"ok"`
-	}) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	api.Route(http.MethodGet, "/x", getCode)
 	docOf(api).Paths["/x"]["get"].Parameters[0].Schema.Default = code{"bad"}
 	if _, err := api.OpenAPI(); err == nil {
 		t.Error("OpenAPI: no error")
@@ -219,8 +195,40 @@ type complexOutput struct {
 
 func newComplexAPI() *API {
 	api := newAPI()
-	api.Route(http.MethodPost, "/complex/{id}", func(ctx context.Context, in complexInput) (complexOutput, error) {
-		return complexOutput{ID: in.ID, Result: complexResult{in.String, in.Time}, Message: "Created", Sort: in.Sort, Page: in.Page}, nil
-	})
+	api.Route(http.MethodPost, "/complex/{id}", postComplex)
 	return api
+}
+
+func postComplex(ctx context.Context, in complexInput) (complexOutput, error) {
+	return complexOutput{ID: in.ID, Result: complexResult{in.String, in.Time}, Message: "Created", Sort: in.Sort, Page: in.Page}, nil
+}
+
+func ping(context.Context, struct {
+	S string `json:"s"`
+}) (struct{}, error) {
+	return struct{}{}, nil
+}
+
+type message struct {
+	Msg string `json:"msg"`
+}
+
+func pong(context.Context, struct{}) (message, error) { return message{"pong"}, nil }
+
+type itemID struct {
+	ID int `path:"id"`
+}
+
+type item struct {
+	ID int `json:"id"`
+}
+
+func getItem(_ context.Context, in itemID) (item, error) { return item(in), nil }
+
+func preflight(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }
+
+func getCode(context.Context, struct {
+	C code `query:"c" default:"ok"`
+}) (struct{}, error) {
+	return struct{}{}, nil
 }

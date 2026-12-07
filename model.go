@@ -183,7 +183,8 @@ func fieldsOf(root reflect.Type) []*field {
 				continue
 			}
 			if name == "" {
-				name = sf.Name
+				checkTags(where, sf.Tag, knownTags)
+				panic(fmt.Errorf("rally: %s needs a tag that says where it goes: json:\"name\" for a JSON property; path, query, header or cookie for a parameter of a handler's input; header for a header of its output", where))
 			}
 			f := newField(where, sf, name, opts)
 			f.index = append(slices.Clip(base), i)
@@ -222,9 +223,6 @@ func newField(where string, sf reflect.StructField, name, jsonOpts string) *fiel
 	}
 	tag := sf.Tag
 	defTag, hasDefault := tag.Lookup("default")
-	if _, ok := tag.Lookup("required"); ok {
-		panic(fmt.Errorf("rally: the required tag is not supported on %s: a field is optional when it has omitempty, omitzero or a default", where))
-	}
 	f.required = !f.omitEmpty && !f.omitZero && !hasDefault
 	f.nullable = sf.Type.Kind() == reflect.Pointer && !f.omitEmpty && !f.omitZero
 	f.rules, f.items = parseRules(where, tag, sf.Type, fieldTags)
@@ -288,7 +286,7 @@ var (
 	fieldTags          = slices.Concat([]string{"json", "default"}, docTags, ruleTags)
 	responseHeaderTags = slices.Concat([]string{"header"}, docTags)
 	ignoredTags        = []string{"json"}
-	knownTags          = slices.Concat([]string{"path", "query", "header", "cookie", "required"}, fieldTags)
+	knownTags          = slices.Concat([]string{"path", "query", "header", "cookie"}, fieldTags)
 )
 
 var unsupportedTags = map[string]string{
@@ -305,6 +303,7 @@ var unsupportedTags = map[string]string{
 	"auth":     "authenticate in a middleware, which passes the user to handlers through the request context",
 	"doc":      "use description",
 	"examples": "use example, which takes one value",
+	"required": "a body field is required unless it has omitempty, omitzero or a default, a parameter unless it has a default or is a pointer",
 }
 
 func checkTags(where string, tag reflect.StructTag, allowed []string) {
@@ -313,10 +312,7 @@ func checkTags(where string, tag reflect.StructTag, allowed []string) {
 			if !slices.Contains(allowed, name) {
 				panic(fmt.Errorf("rally: the %s tag has no effect on %s", name, where))
 			}
-			switch v := tag.Get(name); {
-			case name == "required" && v != "true" && v != "false":
-				panic(fmt.Errorf("rally: invalid required tag %q on %s: expected true or false", v, where))
-			case name == "uniqueItems" && v != "true":
+			if v := tag.Get(name); name == "uniqueItems" && v != "true" {
 				panic(fmt.Errorf("rally: invalid uniqueItems tag %q on %s: expected true, or no tag", v, where))
 			}
 			continue
@@ -334,6 +330,7 @@ func checkTags(where string, tag reflect.StructTag, allowed []string) {
 				unsupportedTag(unsupported, where)
 			}
 		}
+		panic(fmt.Errorf("rally: unknown tag %q on %s: rally does not use it, and the types of handlers are only for rally", name, where))
 	}
 }
 

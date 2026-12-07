@@ -51,36 +51,34 @@ func problems(w *httptest.ResponseRecorder) []string {
 }
 
 type paramsInput struct {
-	ID     uuid.UUID `path:"id"`
-	Limit  int       `query:"limit" default:"20" minimum:"1" maximum:"100"`
-	Size   uint8     `query:"size" maximum:"5"`
-	Cursor *int      `query:"cursor"`
-	Tags   []string  `query:"tags" maxItems:"3" default:"x,y"`
-	Ex     []int     `query:"ex" required:"true"`
-	Since  time.Time `query:"since"`
-	Auth   string    `header:"x-auth" required:"true"`
-	Flag   bool      `query:"flag"`
+	ID     uuid.UUID  `path:"id"`
+	Limit  int        `query:"limit" default:"20" minimum:"1" maximum:"100"`
+	Size   uint8      `query:"size" maximum:"5" default:"0"`
+	Cursor *int       `query:"cursor"`
+	Tags   []string   `query:"tags" maxItems:"3" default:"x,y"`
+	Ex     []int      `query:"ex"`
+	Since  *time.Time `query:"since"`
+	Auth   string     `header:"x-auth"`
+	Flag   bool       `query:"flag" default:"false"`
 	pagination
 }
 
 type paramsEcho struct {
-	ID     uuid.UUID
-	Limit  int
-	Size   uint8
-	Cursor *int
-	Tags   []string
-	Ex     []int
-	Since  time.Time
-	Auth   string
-	Flag   bool
-	Page   int
+	ID     uuid.UUID  `json:"ID"`
+	Limit  int        `json:"Limit"`
+	Size   uint8      `json:"Size"`
+	Cursor *int       `json:"Cursor"`
+	Tags   []string   `json:"Tags"`
+	Ex     []int      `json:"Ex"`
+	Since  *time.Time `json:"Since"`
+	Auth   string     `json:"Auth"`
+	Flag   bool       `json:"Flag"`
+	Page   int        `json:"Page"`
 }
 
 func newParamsAPI() *API {
 	api := newAPI()
-	api.Route(http.MethodGet, "/items/{id}", func(ctx context.Context, in paramsInput) (paramsEcho, error) {
-		return paramsEcho{in.ID, in.Limit, in.Size, in.Cursor, in.Tags, in.Ex, in.Since, in.Auth, in.Flag, in.Page}, nil
-	})
+	api.Route(http.MethodGet, "/items/{id}", getItemsById)
 	return api
 }
 
@@ -128,11 +126,7 @@ func TestMalformedQueries(t *testing.T) {
 	}
 	api := newAPI()
 	api.Route(http.MethodGet, "/health", noop)
-	api.Route(http.MethodGet, "/me", func(ctx context.Context, in struct {
-		ID string `header:"X-Id"`
-	}) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	api.Route(http.MethodGet, "/me", getMe)
 	if got := problems(do(api, http.MethodGet, "/health?verbose=true&api_key=k", "")); !slices.Equal(got, []string{
 		"query.verbose: additionalProperties", "query.api_key: additionalProperties",
 	}) {
@@ -174,12 +168,7 @@ func TestParamErrors(t *testing.T) {
 
 func TestParamErrorsCapped(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodPost, "/x", func(ctx context.Context, in struct {
-		IDs []int `query:"ids"`
-		N   int   `json:"n"`
-	}) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	api.Route(http.MethodPost, "/x", postX)
 	for _, body := range []string{`{"n":1}`, `{"n":"x"}`} {
 		w := do(api, http.MethodPost, "/x?ids="+strings.Repeat("x&ids=", 999)+"x", body)
 		var got problem
@@ -192,13 +181,7 @@ func TestParamErrorsCapped(t *testing.T) {
 
 func TestIntegerParameters(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodGet, "/x", func(ctx context.Context, in struct {
-		I int64    `query:"i"`
-		U uint     `query:"u"`
-		L []string `query:"l" maxItems:"2" minLength:"2"`
-	}) (struct{ S string }, error) {
-		return struct{ S string }{fmt.Sprint(in.I, in.U, in.L)}, nil
-	})
+	api.Route(http.MethodGet, "/x", getX2)
 	for q, want := range map[string]string{
 		"i=-42&u=7&l=ab&l=cd":       `{"S":"-42 7 [ab cd]"}`,
 		"i=2.0&u=7e0":               `{"S":"2 7 []"}`,
@@ -286,20 +269,14 @@ func checkQuery(t *testing.T, raw string) {
 }
 
 type cookieEcho struct {
-	Session string
-	Theme   string
-	N       *int
+	Session string `json:"Session"`
+	Theme   string `json:"Theme"`
+	N       *int   `json:"N"`
 }
 
 func TestCookies(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodGet, "/me", func(ctx context.Context, in struct {
-		Session string `cookie:"session" required:"true" maxLength:"5"`
-		Theme   string `cookie:"theme" enum:"light,dark" default:"light"`
-		N       *int   `cookie:"n"`
-	}) (cookieEcho, error) {
-		return cookieEcho{in.Session, in.Theme, in.N}, nil
-	})
+	api.Route(http.MethodGet, "/me", getMe2)
 	for _, c := range []struct {
 		name   string
 		cookie []string
@@ -350,4 +327,41 @@ func TestCookies(t *testing.T) {
 	if p.In != "cookie" || p.Style != "cookie" || p.Schema.Type != "string" || !p.Required {
 		t.Errorf("documented cookie: %+v", p)
 	}
+}
+
+func getItemsById(ctx context.Context, in paramsInput) (paramsEcho, error) {
+	return paramsEcho{in.ID, in.Limit, in.Size, in.Cursor, in.Tags, in.Ex, in.Since, in.Auth, in.Flag, in.Page}, nil
+}
+
+func getMe(ctx context.Context, in struct {
+	ID string `header:"X-Id"`
+}) (struct{}, error) {
+	return struct{}{}, nil
+}
+
+func postX(ctx context.Context, in struct {
+	IDs []int `query:"ids"`
+	N   int   `json:"n"`
+}) (struct{}, error) {
+	return struct{}{}, nil
+}
+
+func getX2(ctx context.Context, in struct {
+	I int64    `query:"i" default:"0"`
+	U uint     `query:"u" default:"0"`
+	L []string `query:"l" maxItems:"2" minLength:"2" default:""`
+}) (struct {
+	S string `json:"S"`
+}, error) {
+	return struct {
+		S string `json:"S"`
+	}{fmt.Sprint(in.I, in.U, in.L)}, nil
+}
+
+func getMe2(ctx context.Context, in struct {
+	Session string `cookie:"session" maxLength:"5"`
+	Theme   string `cookie:"theme" enum:"light,dark" default:"light"`
+	N       *int   `cookie:"n"`
+}) (cookieEcho, error) {
+	return cookieEcho{in.Session, in.Theme, in.N}, nil
 }

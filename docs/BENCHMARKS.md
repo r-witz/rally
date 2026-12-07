@@ -1,6 +1,6 @@
 # Benchmarks
 
-The [benchmark suite](../tests/bench) serves the same three endpoints with rally, Huma v2.40.0 (also without its `$schema` link transformer, "Huma no links"), Gin v1.12.0 (validator v10.30.5 `binding` tags expressing the same rules), and hand-written `net/http` + `encoding/json` **without any validation**, as a reference. Before timing anything, tests check that they all return the same responses and reject the same invalid inputs.
+The [benchmark suite](../tests/bench) serves the same three endpoints with rally, Huma v2.40.0 (also without its `$schema` link transformer, "Huma no links"), Gin v1.12.0 (validator v10.30.5 rules expressing the same ones, registered for the same types), and hand-written `net/http` + `encoding/json` **without any validation**, as a reference. Before timing anything, tests check that they all return the same responses and reject the same invalid inputs.
 
 - **Complex**: Huma's own `BenchmarkFullRequest_Complex`: `POST /complex/{id}?search=test&page=2` with a validated body (pattern, ranges, unique items, nested structs, lists, map, time), answered with a 201.
 - **GetUser**: `GET /users/{id}`, returning a small object.

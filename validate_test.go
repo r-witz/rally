@@ -113,13 +113,7 @@ func TestRules(t *testing.T) {
 
 func TestFloatRules(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodPost, "/x", func(ctx context.Context, in struct {
-		Rate  float32 `query:"rate" maximum:"0.1"`
-		Any   float64 `query:"any" minimum:"0"`
-		Ratio float32 `json:"ratio" minimum:"0.7" enum:"0.7,0.9"`
-	}) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	api.Route(http.MethodPost, "/x", postX6)
 	for _, c := range []struct {
 		query, body string
 		want        int
@@ -168,4 +162,12 @@ func TestExclusiveBoundsAndMultipleOf(t *testing.T) {
 			t.Errorf("%s:\n got %q\nwant %q (%v)", in, describe(errs), want, err)
 		}
 	}
+}
+
+func postX6(ctx context.Context, in struct {
+	Rate  float32 `query:"rate" maximum:"0.1" default:"0"`
+	Any   float64 `query:"any" minimum:"0" default:"0"`
+	Ratio float32 `json:"ratio" minimum:"0.7" enum:"0.7,0.9"`
+}) (struct{}, error) {
+	return struct{}{}, nil
 }

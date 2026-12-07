@@ -1,7 +1,7 @@
 // Package bench compares rally with Huma v2, Gin (and a hand-written net/http
 // baseline) on identical endpoints. The input/output types are shared: the
 // same struct tags drive rally and Huma, and Gin reads the same rules from its
-// own binding tags (go-playground/validator syntax) on the same types.
+// validation rules (go-playground/validator syntax) registered for the same types.
 package bench
 
 import (
@@ -20,24 +20,25 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
+	"github.com/go-playground/validator/v10"
 	"github.com/r-witz/rally"
 )
 
 type Sub struct {
-	ID   int    `json:"id" minimum:"1" binding:"min=1"`
-	Name string `json:"name" minLength:"3" maxLength:"20" binding:"min=3,max=20"`
+	ID   int    `json:"id" minimum:"1"`
+	Name string `json:"name" minLength:"3" maxLength:"20"`
 }
 
 type Complex struct {
-	String    string         `json:"string" minLength:"1" maxLength:"100" pattern:"^[a-zA-Z ]+$" binding:"min=1,max=100,alphaspace"`
-	Int       int            `json:"int" minimum:"1" maximum:"1000" binding:"min=1,max=1000"`
-	Float     float64        `json:"float" minimum:"0" maximum:"1" binding:"min=0,max=1"`
+	String    string         `json:"string" minLength:"1" maxLength:"100" pattern:"^[a-zA-Z ]+$"`
+	Int       int            `json:"int" minimum:"1" maximum:"1000"`
+	Float     float64        `json:"float" minimum:"0" maximum:"1"`
 	Bool      bool           `json:"bool"`
-	Time      time.Time      `json:"time" binding:"required"`
-	Slice     []string       `json:"slice" minItems:"1" maxItems:"10" uniqueItems:"true" binding:"min=1,max=10,unique"`
+	Time      time.Time      `json:"time"`
+	Slice     []string       `json:"slice" minItems:"1" maxItems:"10" uniqueItems:"true"`
 	Sub       Sub            `json:"sub"`
-	SubSlice  []Sub          `json:"sub_slice" minItems:"1" maxItems:"5" binding:"min=1,max=5,dive"`
-	Map       map[string]Sub `json:"map" maxProperties:"10" binding:"max=10,dive"`
+	SubSlice  []Sub          `json:"sub_slice" minItems:"1" maxItems:"5"`
+	Map       map[string]Sub `json:"map" maxProperties:"10"`
 	Recursive *Complex       `json:"recursive,omitempty"`
 }
 
@@ -116,7 +117,7 @@ type User struct {
 }
 
 type GetUserInput struct {
-	ID string `path:"id" maxLength:"36" uri:"id" binding:"max=36"`
+	ID string `path:"id" maxLength:"36"`
 }
 
 type GetUserOutput struct {
@@ -130,10 +131,10 @@ func getUser(_ context.Context, in *GetUserInput) (*GetUserOutput, error) {
 }
 
 type CreateUser struct {
-	Name  string   `json:"name" minLength:"1" maxLength:"64" binding:"min=1,max=64"`
-	Email string   `json:"email" maxLength:"254" binding:"max=254"`
-	Age   int      `json:"age" minimum:"0" maximum:"150" binding:"min=0,max=150"`
-	Roles []string `json:"roles,omitempty" maxItems:"10" binding:"omitempty,max=10"`
+	Name  string   `json:"name" minLength:"1" maxLength:"64"`
+	Email string   `json:"email" maxLength:"254"`
+	Age   int      `json:"age" minimum:"0" maximum:"150"`
+	Roles []string `json:"roles,omitempty" maxItems:"10"`
 }
 
 type CreateUserInput struct {
@@ -194,15 +195,20 @@ func rallyCreateUser(ctx context.Context, in CreateUser) (User, error) {
 
 func rallyServer() http.Handler {
 	api := rally.New(rally.Config{Title: "Bench", Version: "1.0.0"})
-	api.Route(http.MethodPost, "/complex/{id}", postComplex)
+	api.Route(http.MethodPost, "/complex/{id}", postComplex).Status(http.StatusCreated)
 	api.Route(http.MethodGet, "/users/{id}", rallyGetUser)
-	api.Route(http.MethodPost, "/users", rallyCreateUser)
+	api.Route(http.MethodPost, "/users", rallyCreateUser).Status(http.StatusCreated)
 	return api
 }
 
 func ginServer() http.Handler {
 	gin.SetMode(gin.ReleaseMode)
 	binding.EnableDecoderDisallowUnknownFields = true
+	v := binding.Validator.Engine().(*validator.Validate)
+	v.RegisterStructValidationMapRules(map[string]string{"ID": "min=1", "Name": "min=3,max=20"}, Sub{})
+	v.RegisterStructValidationMapRules(map[string]string{"String": "min=1,max=100,alphaspace", "Int": "min=1,max=1000", "Float": "min=0,max=1",
+		"Time": "required", "Slice": "min=1,max=10,unique", "SubSlice": "min=1,max=5,dive", "Map": "max=10,dive"}, Complex{})
+	v.RegisterStructValidationMapRules(map[string]string{"Name": "min=1,max=64", "Email": "max=254", "Age": "min=0,max=150", "Roles": "omitempty,max=10"}, CreateUser{})
 	r := gin.New()
 	fail := func(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -226,12 +232,14 @@ func ginServer() http.Handler {
 		c.JSON(out.Status, out.Body)
 	})
 	r.GET("/users/:id", func(c *gin.Context) {
-		var in GetUserInput
+		var in struct {
+			ID string `uri:"id" binding:"max=36"`
+		}
 		if err := c.ShouldBindUri(&in); err != nil {
 			fail(c, err)
 			return
 		}
-		out, _ := getUser(c.Request.Context(), &in)
+		out, _ := getUser(c.Request.Context(), &GetUserInput{ID: in.ID})
 		c.JSON(http.StatusOK, out.Body)
 	})
 	r.POST("/users", func(c *gin.Context) {
