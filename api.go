@@ -114,7 +114,7 @@ func (c *core) openAPI() ([]byte, error) {
 func (c *core) serveSpec(w http.ResponseWriter, r *http.Request) {
 	b, err := c.openAPI()
 	if err != nil {
-		http.Error(w, "cannot render the OpenAPI document", http.StatusInternalServerError)
+		WriteError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -132,7 +132,7 @@ func notFoundHandler(mux *http.ServeMux) http.Handler {
 			}
 		}
 		if len(allowed) == 0 {
-			writeProblem(w, newProblem(http.StatusNotFound, "no operation matches this path"))
+			writeProblem(w, newProblem(http.StatusNotFound, "notFound"))
 			return
 		}
 		if !slices.Contains(allowed, http.MethodOptions) {
@@ -143,7 +143,7 @@ func notFoundHandler(mux *http.ServeMux) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		writeProblem(w, newProblem(http.StatusMethodNotAllowed, "method not allowed, see the Allow header"))
+		writeProblem(w, newProblem(http.StatusMethodNotAllowed, "methodNotAllowed"))
 	})
 }
 

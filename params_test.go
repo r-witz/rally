@@ -212,7 +212,7 @@ func TestIntegerParameters(t *testing.T) {
 
 func TestTooManyQueryParameters(t *testing.T) {
 	w := do(newParamsAPI(), http.MethodGet, "/items/123e4567-e89b-12d3-a456-426614174000?limit=5"+strings.Repeat("&", maxQueryParams), "", "X-Auth", "secret")
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "too many query parameters") {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "tooManyQueryParameters") {
 		t.Errorf("status %d: %s", w.Code, w.Body.String())
 	}
 }

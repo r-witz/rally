@@ -19,12 +19,12 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	return logs
 }
 
-const internalError = `{"title":"Internal Server Error","status":500,"detail":"unexpected error occurred"}`
+const internalError = `{"title":"Internal Server Error","status":500,"code":"internalError"}`
 
 func TestErrors(t *testing.T) {
 	logs := captureLogs(t)
 	api := newAPI()
-	errMissing := Error(401, "missing token")
+	errMissing := Error(401, "missingToken")
 	auth := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Header.Get("Authorization") {
@@ -37,7 +37,7 @@ func TestErrors(t *testing.T) {
 			}
 		})
 	}
-	errNotFound := Error(404, "no such thing")
+	errNotFound := Error(404, "noSuchThing")
 	secured := api.Group().Use(auth).Errors(errMissing)
 	secured.Route(http.MethodGet, "/missing", func(ctx context.Context, in struct{}) (struct{}, error) {
 		return struct{}{}, fmt.Errorf("thing 3: db password is hunter2: %w", errNotFound)
@@ -59,13 +59,13 @@ func TestErrors(t *testing.T) {
 		status        int
 		body, logged  string
 	}{
-		{"/missing", "", 401, `{"title":"Unauthorized","status":401,"detail":"missing token"}`, ""},
+		{"/missing", "", 401, `{"title":"Unauthorized","status":401,"code":"missingToken"}`, ""},
 		{"/missing", "broken", 500, internalError, "token store down"},
-		{"/missing", "ok", 404, `{"title":"Not Found","status":404,"detail":"no such thing"}`, ""},
-		{"/plain", "ok", 404, `{"title":"Not Found","status":404,"detail":"no such thing"}`, ""},
+		{"/missing", "ok", 404, `{"title":"Not Found","status":404,"code":"noSuchThing"}`, ""},
+		{"/plain", "ok", 404, `{"title":"Not Found","status":404,"code":"noSuchThing"}`, ""},
 		{"/internal", "ok", 500, internalError, "hunter2"},
 		{"/undeclared", "ok", 500, internalError, "undeclared error"},
-		{"/rally", "ok", 400, `{"title":"Bad Request","status":400,"detail":"bad"}`, ""},
+		{"/rally", "ok", 400, `{"title":"Bad Request","status":400,"code":"bad"}`, ""},
 	} {
 		logs.Reset()
 		w := do(api, http.MethodGet, c.target, "", "Authorization", c.token)

@@ -66,7 +66,7 @@ func TestGroupsAndMiddlewares(t *testing.T) {
 		}
 	}
 	api := newAPI()
-	api.Use(mw("api")).Errors(Error(429, "slow down"))
+	api.Use(mw("api")).Errors(Error(429, "slowDown"))
 	inner := api.Group().Use(mw("group")).Errors(Error(403, "forbidden")).Group().Use(mw("inner"))
 	inner.Route(http.MethodGet, "/v1/ping", func(ctx context.Context, in struct{}) (struct {
 		Msg string `json:"msg"`
@@ -144,9 +144,9 @@ func TestUnknownRoutes(t *testing.T) {
 	api.Route(http.MethodOptions, "/preflight", noop)
 
 	for _, c := range []struct{ method, target, allow, body string }{
-		{"GET", "/nope", "", `{"title":"Not Found","status":404,"detail":"no operation matches this path"}`},
-		{"GET", "/items", "POST, OPTIONS", `{"title":"Method Not Allowed","status":405,"detail":"method not allowed, see the Allow header"}`},
-		{"DELETE", "/items/3", "GET, HEAD, OPTIONS", `{"title":"Method Not Allowed","status":405,"detail":"method not allowed, see the Allow header"}`},
+		{"GET", "/nope", "", `{"title":"Not Found","status":404,"code":"notFound"}`},
+		{"GET", "/items", "POST, OPTIONS", `{"title":"Method Not Allowed","status":405,"code":"methodNotAllowed"}`},
+		{"DELETE", "/items/3", "GET, HEAD, OPTIONS", `{"title":"Method Not Allowed","status":405,"code":"methodNotAllowed"}`},
 		{"POST", "/openapi.json", "GET, HEAD, OPTIONS", ""},
 		{"GET", "/preflight", "OPTIONS", ""},
 	} {

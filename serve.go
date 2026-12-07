@@ -38,7 +38,7 @@ func (h *operationHandler[I, O]) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	h.writeOutput(w, r, reflect.ValueOf(&out).Elem(), &s.enc)
 }
 
-var errNotAcceptable = newProblem(http.StatusNotAcceptable, "the response is application/json, which the Accept header excludes")
+var errNotAcceptable = newProblem(http.StatusNotAcceptable, "notAcceptable")
 
 func (p *plan) writeHandlerError(w http.ResponseWriter, r *http.Request, err error) {
 	if pr := asProblem(err); pr != nil && !slices.Contains(p.errStatuses, pr.Status) {
@@ -49,7 +49,7 @@ func (p *plan) writeHandlerError(w http.ResponseWriter, r *http.Request, err err
 
 const maxQueryParams = 10000
 
-var errBodyTooLarge = errors.New("request body too large")
+var errReadLimit = errors.New("request body too large")
 
 var jsonContentType = []string{"application/json"}
 
@@ -80,59 +80,70 @@ func putState(s *state) {
 
 func (p *plan) readInput(w http.ResponseWriter, r *http.Request, in reflect.Value, d *decodeState) bool {
 	if q := r.URL.RawQuery; q != "" && strings.Count(q, "&") >= maxQueryParams {
-		writeProblem(w, newProblem(http.StatusBadRequest, "too many query parameters"))
+		writeProblem(w, errTooManyParams)
 		return false
 	}
 	if len(p.params) > 0 || r.URL.RawQuery != "" {
 		p.bindParams(d, r, in)
 	}
-	status, msg := 0, ""
+	var pr *problem
 	if p.hasBody {
-		status, msg = p.readBody(d, r, in)
+		pr = p.readBody(d, r, in)
 	}
-	if status == 0 {
+	if pr == nil {
 		if len(d.errs) == 0 {
 			return true
 		}
-		status, msg = http.StatusUnprocessableEntity, "validation failed"
+		pr = errBodyInvalid
 		if d.errs[0].In != "body" {
-			status = http.StatusBadRequest
+			pr = errParamsInvalid
 		}
 	}
-	m := newProblem(status, msg)
+	m := *pr
 	m.Errors = d.errs
-	writeProblem(w, m)
+	writeProblem(w, &m)
 	return false
 }
 
-func (p *plan) readBody(d *decodeState, r *http.Request, in reflect.Value) (int, string) {
+var (
+	errParamsInvalid        = newProblem(http.StatusBadRequest, "validationFailed")
+	errBodyInvalid          = newProblem(http.StatusUnprocessableEntity, "validationFailed")
+	errTooManyParams        = newProblem(http.StatusBadRequest, "tooManyQueryParameters")
+	errMalformedJSON        = newProblem(http.StatusBadRequest, "malformedJson")
+	errBodyRequired         = newProblem(http.StatusBadRequest, "bodyRequired")
+	errBodyUnreadable       = newProblem(http.StatusBadRequest, "bodyUnreadable")
+	errBodyTooLarge         = newProblem(http.StatusRequestEntityTooLarge, "bodyTooLarge")
+	errUnsupportedMediaType = newProblem(http.StatusUnsupportedMediaType, "unsupportedMediaType")
+)
+
+func (p *plan) readBody(d *decodeState, r *http.Request, in reflect.Value) *problem {
 	ct := r.Header["Content-Type"]
 	if len(ct) > 1 || len(ct) == 1 && !isJSONMediaType(ct[0]) {
-		return http.StatusUnsupportedMediaType, "unsupported content type: send application/json"
+		return errUnsupportedMediaType
 	}
 	if r.ContentLength > p.maxBody {
-		return http.StatusRequestEntityTooLarge, fmt.Sprintf("request body is too large limit=%d bytes", p.maxBody)
+		return errBodyTooLarge
 	}
 	announced := int(min(max(r.ContentLength+1, 4096), 64<<10))
 	buf, err := readAll(r.Body, slices.Grow(d.body[:0], announced), p.maxBody)
 	d.body = buf
-	if errors.Is(err, errBodyTooLarge) {
-		return http.StatusRequestEntityTooLarge, fmt.Sprintf("request body is too large limit=%d bytes", p.maxBody)
+	if errors.Is(err, errReadLimit) {
+		return errBodyTooLarge
 	}
 	if err != nil {
-		return http.StatusBadRequest, "cannot read request body"
+		return errBodyUnreadable
 	}
 	if len(buf) == 0 {
-		return http.StatusBadRequest, "request body is required"
+		return errBodyRequired
 	}
 	if len(ct) == 0 {
-		return http.StatusUnsupportedMediaType, "missing content type: send application/json"
+		return errUnsupportedMediaType
 	}
 	if err := d.decode(p.bodyDec, buf, in, "body"); err != nil {
 		d.errs = append(d.errs, errorDetail{Detail: err.Error(), Code: "syntax", In: "body"})
-		return http.StatusBadRequest, "malformed JSON"
+		return errMalformedJSON
 	}
-	return 0, ""
+	return nil
 }
 
 func readAll(r io.Reader, buf []byte, limit int64) ([]byte, error) {
@@ -143,7 +154,7 @@ func readAll(r io.Reader, buf []byte, limit int64) ([]byte, error) {
 		n, err := r.Read(buf[len(buf):cap(buf)])
 		buf = buf[:len(buf)+n]
 		if int64(len(buf)) > limit {
-			return buf, errBodyTooLarge
+			return buf, errReadLimit
 		}
 		if err == io.EOF {
 			return buf, nil
