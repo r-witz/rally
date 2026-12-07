@@ -42,7 +42,7 @@ func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embed
 	if kindOf(t) != kindStruct {
 		return
 	}
-	if fieldsOf(t); located[t] && !root {
+	if fieldsOf(t); len(located[t]) > 0 && !root {
 		panic(fmt.Errorf("rally: %s is %s, whose parameter and header tags only work on a handler's input or output", where, t))
 	}
 	if t.Name() != "" {
