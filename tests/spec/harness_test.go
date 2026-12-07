@@ -25,7 +25,7 @@ func (r response) problem(t *testing.T) problem {
 
 type problem struct {
 	Status int
-	Detail string
+	Code   string
 	Errors []struct{ Detail, Code, In, Pointer, Parameter string }
 }
 

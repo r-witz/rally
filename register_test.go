@@ -32,11 +32,11 @@ func TestDocumentedErrors(t *testing.T) {
 		body
 	}) (struct{}, error) {
 		return struct{}{}, errors.New("boom")
-	}).Errors(Error(404, "no p"))
+	}).Errors(Error(404, "noP"))
 	api.Route(http.MethodPost, "/b", func(ctx context.Context, in body) (struct{}, error) {
 		return struct{}{}, nil
 	})
-	api.Route(http.MethodPost, "/n", noop).Errors(Error(422, "bad n"), Error(422, "worse n"))
+	api.Route(http.MethodPost, "/n", noop).Errors(Error(422, "badN"), Error(422, "worseN"))
 	api.Route(http.MethodPost, "/g", noop)
 	for path, want := range map[string][]string{
 		"/p/{id}": {"204", "400", "404", "413", "415", "422", "500"},
@@ -48,11 +48,11 @@ func TestDocumentedErrors(t *testing.T) {
 		if got := slices.Sorted(maps.Keys(responses)); !slices.Equal(got, want) {
 			t.Errorf("%s: responses %v, want %v", path, got, want)
 		}
-		if r := responses["500"]; r.Description != "Internal Server Error" || r.Content["application/problem+json"].Schema.Ref != schemaRefPrefix+"Problem" {
+		if r := responses["500"]; r.Description != "Internal Server Error: internalError" || r.Content["application/problem+json"].Schema.Ref != schemaRefPrefix+"Problem" {
 			t.Errorf("%s 500: %+v", path, r)
 		}
 	}
-	if d := api.root.core.doc.Paths["/n"]["post"].Responses["422"].Description; d != "Unprocessable Entity: bad n; worse n" {
+	if d := api.root.core.doc.Paths["/n"]["post"].Responses["422"].Description; d != "Unprocessable Entity: badN, worseN" {
 		t.Errorf("422 description %q", d)
 	}
 	mux := api
@@ -362,6 +362,15 @@ func TestRegistrationPanics(t *testing.T) {
 		}},
 		{"success status outside 200-399", "the success status must be between 200 and 399", func(api *API) {
 			api.Route(http.MethodGet, "/x", noop).Status(404)
+		}},
+		{"error code with spaces", `Error code "no such note" is not camelCase`, func(api *API) {
+			api.Errors(Error(404, "no such note"))
+		}},
+		{"error code in PascalCase", `Error code "NoteNotFound" is not camelCase`, func(api *API) {
+			api.Errors(Error(404, "NoteNotFound"))
+		}},
+		{"empty error code", `Error code "" is not camelCase`, func(api *API) {
+			api.Errors(Error(404, ""))
 		}},
 		{"error status outside 400-599", "Error needs a status between 400 and 599", func(api *API) {
 			api.Route(http.MethodGet, "/x", noop).Errors(Error(201, "created"))

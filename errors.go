@@ -2,10 +2,12 @@ package rally
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"reflect"
 	"runtime/debug"
+	"strconv"
 	"strings"
 )
 
@@ -32,31 +34,44 @@ func (e *errorDetail) Error() string {
 }
 
 type problem struct {
-	Title  string        `json:"title,omitempty"`
-	Status int           `json:"status,omitempty"`
-	Detail string        `json:"detail,omitempty"`
+	Title  string        `json:"title"`
+	Status int           `json:"status"`
+	Code   string        `json:"code"`
 	Errors []errorDetail `json:"errors,omitempty"`
 }
 
-func (p *problem) Error() string { return p.Detail }
+func (p *problem) Error() string { return strconv.Itoa(p.Status) + " " + p.Code }
 
-type message string
+type errorCode string
 
 // Error returns an error that handlers and middlewares (see WriteError) send
-// as an RFC 9457 problem with the status and the message. The message is a
-// constant, so that clients never get text built at run time: declare the
-// error once, var ErrNoteNotFound = rally.Error(404, "no such note"), list it
-// in the Errors of the routes that return it, and return it. Wrapping it with
-// %w keeps it for errors.Is and logs; the client still gets the message alone.
-func Error(status int, msg message) error {
+// as an RFC 9457 problem with the status and the code, a camelCase constant
+// that clients can switch on: declare the error once,
+// var ErrNoteNotFound = rally.Error(404, "noteNotFound"), list it in the
+// Errors of the routes that return it, and return it. Only constants compile,
+// so clients never get text built at run time. Wrapping the error with %w
+// keeps it for errors.Is and logs; the client still gets the code alone.
+func Error(status int, code errorCode) error {
 	if status < 400 || status > 599 {
 		panic("rally: Error needs a status between 400 and 599")
 	}
-	return newProblem(status, string(msg))
+	if !camelCase(string(code)) {
+		panic(fmt.Errorf("rally: Error code %q is not camelCase: use ASCII letters and digits, starting with a lower-case letter, such as \"noteNotFound\"", code))
+	}
+	return newProblem(status, string(code))
 }
 
-func newProblem(status int, msg string) *problem {
-	return &problem{Status: status, Title: http.StatusText(status), Detail: msg}
+func camelCase(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !('a' <= c && c <= 'z' || i > 0 && ('A' <= c && c <= 'Z' || '0' <= c && c <= '9')) {
+			return false
+		}
+	}
+	return s != ""
+}
+
+func newProblem(status int, code string) *problem {
+	return &problem{Status: status, Title: http.StatusText(status), Code: code}
 }
 
 func asProblem(err error) *problem {
@@ -80,7 +95,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	writeProblem(w, p)
 }
 
-var errUnexpected = newProblem(http.StatusInternalServerError, "unexpected error occurred")
+var errUnexpected = newProblem(http.StatusInternalServerError, "internalError")
 
 func recoverPanic(w http.ResponseWriter, r *http.Request) {
 	v := recover()

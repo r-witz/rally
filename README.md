@@ -70,7 +70,7 @@ $ curl --json '{"title": "", "tags": ["home", "home"], "priority": "urgent", "co
 {
   "title": "Unprocessable Entity",
   "status": 422,
-  "detail": "validation failed",
+  "code": "validationFailed",
   "errors": [
     {"detail": "expected length >= 1", "code": "minLength", "in": "body", "pointer": "/title"},
     {"detail": "expected array items to be unique", "code": "uniqueItems", "in": "body", "pointer": "/tags"},

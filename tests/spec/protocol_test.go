@@ -188,8 +188,8 @@ func TestProtocol(t *testing.T) {
 		if c.row == "9.4" && strings.Contains(w.Body.String(), "secret") {
 			t.Errorf("row 9.4: the rejected value is echoed: %s", w.Body.String())
 		}
-		if c.row == "1.11" && strings.Count(w.Body.String(), `"code"`) != 100 {
-			t.Errorf("row 1.11: %d errors, want 100", strings.Count(w.Body.String(), `"code"`))
+		if c.row == "1.11" && strings.Count(w.Body.String(), `"code":"type"`) != 100 {
+			t.Errorf("row 1.11: %d errors, want 100", strings.Count(w.Body.String(), `"code":"type"`))
 		}
 		if c.row == "6.5" && w.Header().Get("Content-Type") != "application/json" {
 			t.Errorf("row 6.5: Content-Type %q", w.Header().Get("Content-Type"))
@@ -203,9 +203,13 @@ func TestProtocol(t *testing.T) {
 			}
 		}
 		if w.Code >= 400 && c.method != "HEAD" {
-			var p struct{ Status int }
-			if w.Header().Get("Content-Type") != "application/problem+json" || json.Unmarshal(w.Body.Bytes(), &p) != nil || p.Status != w.Code {
-				t.Errorf("row 9.1: %s %s: not a problem with status %d: %v %s", c.method, c.target, w.Code, w.Header(), w.Body.String())
+			var p struct {
+				Title, Code string
+				Status      int
+			}
+			if w.Header().Get("Content-Type") != "application/problem+json" || json.Unmarshal(w.Body.Bytes(), &p) != nil || p.Status != w.Code ||
+				p.Title != http.StatusText(w.Code) || p.Code == "" {
+				t.Errorf("row 9.1: %s %s: not a problem with status %d, its title and a code: %v %s", c.method, c.target, w.Code, w.Header(), w.Body.String())
 			}
 		}
 	}
