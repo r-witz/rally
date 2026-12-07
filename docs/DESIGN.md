@@ -24,7 +24,7 @@ How rally works, for contributors. The [README](../README.md) and the [guide](GU
 | `json_decode.go` | The scanner and per-type decoders, which validate while decoding. |
 | `json_encode.go` | Per-type encoders, and the `enum` check of response fields. Output is byte-for-byte `encoding/json` with HTML escaping off, except that nil slices and maps are written `[]` and `{}`. |
 | `schema.go`, `openapi.go` | Schema registry (component names, one direction per type) and document types. |
-| `errors.go` | `Error`, `ErrorDetail`, `WriteError`, panic recovery. |
+| `errors.go` | `Error`, `WriteError`, the problem and its error items, panic recovery. |
 | `bearer.go` | `Bearer`, the middleware that authenticates and passes the user to `auth:"bearer"` fields. |
 | `internal/pattern` | The ECMAScript pattern engine behind the `pattern` tag. |
 

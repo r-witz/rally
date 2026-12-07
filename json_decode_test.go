@@ -20,14 +20,14 @@ import (
 	"weak"
 )
 
-func where(e ErrorDetail) string {
+func where(e errorDetail) string {
 	if e.Parameter != "" {
 		return e.In + "." + e.Parameter
 	}
 	return e.In + e.Pointer
 }
 
-func describe(errs []ErrorDetail) []string {
+func describe(errs []errorDetail) []string {
 	out := make([]string, len(errs))
 	for i, e := range errs {
 		out[i] = where(e) + ": " + e.Code + ": " + e.Detail
@@ -240,7 +240,7 @@ func decoderFor(t reflect.Type) decFunc {
 	return compileDecoder(t, nil, nil, t.Kind() == reflect.Pointer)
 }
 
-func ourDecode[T any](t testing.TB, data string) (T, []ErrorDetail, error) {
+func ourDecode[T any](t testing.TB, data string) (T, []errorDetail, error) {
 	t.Helper()
 	var v T
 	d := &decodeState{}
@@ -659,7 +659,7 @@ func TestDecodeKeyFastPath(t *testing.T) {
 
 	type result struct {
 		v    target
-		errs []ErrorDetail
+		errs []errorDetail
 		err  string
 	}
 	run := func(data string) (r result) {

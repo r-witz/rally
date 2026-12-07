@@ -129,7 +129,7 @@ func (p *plan) readBody(d *decodeState, r *http.Request, in reflect.Value) (int,
 		return http.StatusUnsupportedMediaType, "missing content type: send application/json"
 	}
 	if err := d.decode(p.bodyDec, buf, in, "body"); err != nil {
-		d.errs = append(d.errs, ErrorDetail{Detail: err.Error(), Code: "syntax", In: "body"})
+		d.errs = append(d.errs, errorDetail{Detail: err.Error(), Code: "syntax", In: "body"})
 		return http.StatusBadRequest, "malformed JSON"
 	}
 	return 0, ""

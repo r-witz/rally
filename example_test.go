@@ -51,7 +51,7 @@ func (s *Notes) GetNote(ctx context.Context, in NoteID) (Note, error) {
 	defer s.mu.Unlock()
 	n, ok := s.notes[in.ID]
 	if !ok {
-		return Note{}, fmt.Errorf("note %d: %w", in.ID, ErrNoteNotFound)
+		return Note{}, ErrNoteNotFound
 	}
 	return n, nil
 }
@@ -86,7 +86,7 @@ func Example() {
 	// 201 /notes/1 {"id":1,"title":"Groceries","priority":"normal"}
 	// 422  {"title":"Unprocessable Entity","status":422,"detail":"validation failed","errors":[{"detail":"expected length >= 1","code":"minLength","in":"body","pointer":"/title"},{"detail":"unexpected property","code":"additionalProperties","in":"body","pointer":"/color"}]}
 	// 200  {"id":1,"title":"Groceries","priority":"normal"}
-	// 404  {"title":"Not Found","status":404,"detail":"note 2: no such note"}
+	// 404  {"title":"Not Found","status":404,"detail":"no such note"}
 }
 
 type User struct{ Name string }

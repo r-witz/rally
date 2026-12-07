@@ -9,24 +9,15 @@ import (
 	"strings"
 )
 
-// ErrorDetail describes one problem with a request, e.g. a validation error.
-// Following the example of RFC 9457, a problem in the body is located with a
-// JSON Pointer; a problem in a parameter with its location and name, as in
-// OpenAPI. The value sent by the client is not echoed.
-type ErrorDetail struct {
-	Detail string `json:"detail"` // explanation of the problem
-	// Code is machine-readable: the JSON Schema keyword that failed (type,
-	// required, minLength...), additionalProperties for an unknown property
-	// or query parameter, duplicate for a repeated one, format for a value its
-	// type rejects (time, UUID...), syntax for malformed JSON or query string.
+type errorDetail struct {
+	Detail    string `json:"detail"`
 	Code      string `json:"code,omitempty"`
-	In        string `json:"in,omitempty"`        // body, path, query, header or cookie
-	Pointer   string `json:"pointer,omitempty"`   // JSON Pointer (RFC 6901) in the body; absent for the whole body
-	Parameter string `json:"parameter,omitempty"` // name of the parameter with the problem
+	In        string `json:"in,omitempty"`
+	Pointer   string `json:"pointer,omitempty"`
+	Parameter string `json:"parameter,omitempty"`
 }
 
-// Error returns the detail and where the problem is.
-func (e *ErrorDetail) Error() string {
+func (e *errorDetail) Error() string {
 	where := e.In
 	switch {
 	case e.Parameter != "":
@@ -44,54 +35,38 @@ type problem struct {
 	Title  string        `json:"title,omitempty"`
 	Status int           `json:"status,omitempty"`
 	Detail string        `json:"detail,omitempty"`
-	Errors []ErrorDetail `json:"errors,omitempty"`
+	Errors []errorDetail `json:"errors,omitempty"`
 
 	header http.Header
 }
 
 func (p *problem) Error() string { return p.Detail }
 
+type message string
+
 // Error returns an error that handlers and middlewares (see WriteError) send
-// as an RFC 9457 problem with the status and the message. Declare it once,
-// var ErrNoteNotFound = rally.Error(404, "note not found"), list it in the
-// Errors of the routes that return it, and return it, wrapped with %w to add
-// details: fmt.Errorf("note %d: %w", id, ErrNoteNotFound) sends the whole
-// message. Each of details becomes an item of the problem's errors; an
-// *ErrorDetail is used as is.
-func Error(status int, msg string, details ...error) error {
+// as an RFC 9457 problem with the status and the message. The message is a
+// constant, so that clients never get text built at run time: declare the
+// error once, var ErrNoteNotFound = rally.Error(404, "no such note"), list it
+// in the Errors of the routes that return it, and return it. Wrapping it with
+// %w keeps it for errors.Is and logs; the client still gets the message alone.
+func Error(status int, msg message) error {
 	if status < 400 || status > 599 {
 		panic("rally: Error needs a status between 400 and 599")
 	}
-	return newProblem(status, msg, details...)
+	return newProblem(status, string(msg))
 }
 
-func newProblem(status int, msg string, details ...error) *problem {
-	p := &problem{Status: status, Title: http.StatusText(status), Detail: msg}
-	for _, err := range details {
-		var d *ErrorDetail
-		switch {
-		case err == nil:
-			continue
-		case errors.As(err, &d):
-			p.Errors = append(p.Errors, *d)
-		default:
-			p.Errors = append(p.Errors, ErrorDetail{Detail: err.Error()})
-		}
-	}
-	return p
+func newProblem(status int, msg string) *problem {
+	return &problem{Status: status, Title: http.StatusText(status), Detail: msg}
 }
 
 func asProblem(err error) *problem {
 	var p *problem
-	if !errors.As(err, &p) {
-		return nil
+	if errors.As(err, &p) {
+		return p
 	}
-	if error(p) != err {
-		wrapped := *p
-		wrapped.Detail = err.Error()
-		p = &wrapped
-	}
-	return p
+	return nil
 }
 
 // WriteError writes err as an error response, as when a handler returns it:
@@ -123,6 +98,7 @@ func recoverPanic(w http.ResponseWriter, r *http.Request) {
 
 var (
 	problemType        = reflect.TypeFor[problem]()
+	errorDetailType    = reflect.TypeFor[errorDetail]()
 	problemEnc         = compileEncoder(problemType)
 	problemContentType = []string{"application/problem+json"}
 )
