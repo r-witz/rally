@@ -17,7 +17,7 @@ How rally works, for contributors. The [README](../README.md) and the [guide](GU
 | `api.go` | `New`, `Config`, the API's methods, the 404/405 fallback, the document and `/docs` handlers. |
 | `register.go` | `Group`, `Route` and `register`, which turns a route into its `plan` and its part of the document. |
 | `serve.go` | The request path: `operationHandler`, pooled state, `readInput`, `readBody`, `Accept` negotiation, `writeOutput`. |
-| `model.go` | Type kinds, JSON fields of a struct, tag checking (allowed, unsupported, misspelled). |
+| `model.go` | Type kinds, JSON fields of a struct, tag checking. |
 | `params.go` | Path, query, header and cookie parameters: query and cookie parsing, binders, setters. |
 | `validate.go` | Rules parsed from tags, satisfiability checks, the scalar setters shared by parameters and JSON. |
 | `number.go` | Exact decimal values of JSON numbers, for integers written `1.0` or `1e2` and for exact bound and enum comparisons. |
@@ -32,7 +32,7 @@ How rally works, for contributors. The [README](../README.md) and the [guide](GU
 `Group.Route` takes the registration mutex and runs `register`, which:
 
 1. checks the method and the path, and makes the operation ID from them (`getNotesById`);
-2. builds the middleware chain, the API's first;
+2. builds the middleware chain, the outermost group's first;
 3. walks the input struct (`compileInput`): fields with a parameter tag become `paramBinder`s, and the fields tagged `json` (`fieldsOf` skips the located ones, and panics on a field without a tag) get a decoder of the whole input, a request schema and a claim of their types as request types;
 4. walks the output struct (`compileOutput`): `header` fields become response headers, and the fields tagged `json` get an encoder and a response schema;
 5. documents every status the route can send, and registers the handler on the API's internal mux.
@@ -94,7 +94,7 @@ Tests are kept when they catch a bug no other test catches. This is measured by 
 ## Conventions
 
 - No comments in the code except godoc on exported identifiers. Explanations belong here.
-- A removed or unsupported tag stays in `unsupportedTags` with a hint, so that it panics instead of being ignored.
+- A tag rally does not use panics, so that a tag meant for another library, or a removed one, is never ignored.
 
 ## Measuring performance
 

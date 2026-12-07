@@ -132,7 +132,7 @@ func TestMoreEdges(t *testing.T) {
 		}()
 	}
 	api := newAPI()
-	api.Route(http.MethodGet, "/x", getX)
+	api.Group().Route(http.MethodGet, "/x", getX)
 	if w := do(api, http.MethodGet, "/x?n=1", ""); w.Code != http.StatusNoContent {
 		t.Errorf("unexported field: %d", w.Code)
 	}
@@ -140,7 +140,7 @@ func TestMoreEdges(t *testing.T) {
 		S string `json:"s" default:"x"`
 	}
 	routeBody(bodyHandler[withDefault])(api)
-	api.root.core.registry.schemas["withDefault"].Properties[0].schema.Default = code{"bad"}
+	api.core.registry.schemas["withDefault"].Properties[0].schema.Default = code{"bad"}
 	if _, err := api.OpenAPI(); err == nil {
 		t.Error("OpenAPIJSON: no error for a property")
 	}

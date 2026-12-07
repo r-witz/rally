@@ -48,7 +48,8 @@ func createNote(ctx context.Context, in NoteInput) (Note, error) {
 
 func main() {
 	api := rally.New(rally.Config{Title: "Notes", Version: "1.0.0", Docs: true})
-	api.Route("POST", "/notes", createNote).Status(http.StatusCreated)
+	notes := api.Group()
+	notes.Route("POST", "/notes", createNote).Status(http.StatusCreated)
 	http.ListenAndServe(":8888", api) // OpenAPI at /openapi.json, reference at /docs
 }
 ```

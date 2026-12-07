@@ -41,7 +41,7 @@ var deviations = map[string]struct {
 }
 
 func register[T any](api *rally.API, path string) {
-	api.Route(http.MethodPost, path, func(context.Context, T) (struct{}, error) { return struct{}{}, nil })
+	api.Group().Route(http.MethodPost, path, func(context.Context, T) (struct{}, error) { return struct{}{}, nil })
 }
 
 // TestJSONSchemaSuite runs the JSON-Schema-Test-Suite cases (dialect

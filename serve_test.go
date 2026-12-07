@@ -36,7 +36,7 @@ type numberBody struct {
 
 func TestBodyReading(t *testing.T) {
 	api := New(Config{Title: "T", Version: "1", MaxBody: 100})
-	api.Route(http.MethodPost, "/x", postX4)
+	api.Group().Route(http.MethodPost, "/x", postX4)
 	for _, c := range []struct {
 		body   io.Reader
 		length int64
@@ -56,7 +56,7 @@ func TestBodyReading(t *testing.T) {
 		}
 	}
 	big := New(Config{Title: "T", Version: "1", MaxBody: 4 << 20})
-	big.Route(http.MethodPost, "/big", postBig)
+	big.Group().Route(http.MethodPost, "/big", postBig)
 	if w := do(big, http.MethodPost, "/big", `{"s":"`+strings.Repeat("a", 2<<20)+`"}`); w.Code != http.StatusNoContent {
 		t.Errorf("2 MiB body: %d", w.Code)
 	}
@@ -64,7 +64,7 @@ func TestBodyReading(t *testing.T) {
 
 func TestBodies(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodPost, "/required", postRequired)
+	api.Group().Route(http.MethodPost, "/required", postRequired)
 	for body, code := range map[string]int{"": 400, "null": 422, "[]": 422, `{"name":"x"}`: 200} {
 		if w := do(api, http.MethodPost, "/required", body); w.Code != code {
 			t.Errorf("body %q: %d %s", body, w.Code, w.Body.String())
@@ -85,11 +85,11 @@ type headersOutput struct {
 
 func TestOutputs(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodGet, "/headers", getHeaders).Status(http.StatusAccepted)
-	api.Route(http.MethodDelete, "/nothing", noop)
-	api.Route(http.MethodGet, "/cached", getCached).Status(http.StatusNotModified)
-	api.Route(http.MethodHead, "/head", headNothing)
-	api.Route(http.MethodGet, "/large", getLarge).Status(http.StatusCreated)
+	api.Group().Route(http.MethodGet, "/headers", getHeaders).Status(http.StatusAccepted)
+	api.Group().Route(http.MethodDelete, "/nothing", noop)
+	api.Group().Route(http.MethodGet, "/cached", getCached).Status(http.StatusNotModified)
+	api.Group().Route(http.MethodHead, "/head", headNothing)
+	api.Group().Route(http.MethodGet, "/large", getLarge).Status(http.StatusCreated)
 
 	w := do(api, http.MethodGet, "/headers", "")
 	h := w.Header()
@@ -117,7 +117,7 @@ func TestOutputs(t *testing.T) {
 		t.Errorf("documented responses: %+v", docOf(api).Paths)
 	}
 
-	api.Route(http.MethodGet, "/nan", getNan)
+	api.Group().Route(http.MethodGet, "/nan", getNan)
 	logs := captureLogs(t)
 	w = do(api, http.MethodGet, "/nan", "")
 	if w.Code != http.StatusInternalServerError || w.Header().Get("ETag") != "" ||
@@ -128,7 +128,7 @@ func TestOutputs(t *testing.T) {
 
 func TestNoEcho(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodPost, "/x", postX5)
+	api.Group().Route(http.MethodPost, "/x", postX5)
 	w := do(api, http.MethodPost, "/x?ip=secret1", `{"ip":"secret2","id":"secret3"}`)
 	want := []string{"query.ip: format", "body/ip: format", "body/id: format uuid"}
 	if w.Code != http.StatusBadRequest || !slices.Equal(problems(w), want) || strings.Contains(w.Body.String(), "secret") {
@@ -150,7 +150,7 @@ func TestIsJSONMediaType(t *testing.T) {
 
 func TestSetCookie(t *testing.T) {
 	api := newAPI()
-	api.Route(http.MethodPost, "/login", postLogin)
+	api.Group().Route(http.MethodPost, "/login", postLogin)
 	cookies = []*http.Cookie{{Name: "session", Value: "abc", Path: "/", HttpOnly: true, Secure: true}, {Name: "theme", Value: "dark"}}
 	w := do(api, http.MethodPost, "/login", "")
 	if want := []string{"session=abc; Path=/; HttpOnly; Secure", "theme=dark"}; w.Code != http.StatusNoContent || !slices.Equal(w.Header()["Set-Cookie"], want) {

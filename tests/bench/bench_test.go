@@ -195,9 +195,10 @@ func rallyCreateUser(ctx context.Context, in CreateUser) (User, error) {
 
 func rallyServer() http.Handler {
 	api := rally.New(rally.Config{Title: "Bench", Version: "1.0.0"})
-	api.Route(http.MethodPost, "/complex/{id}", postComplex).Status(http.StatusCreated)
-	api.Route(http.MethodGet, "/users/{id}", rallyGetUser)
-	api.Route(http.MethodPost, "/users", rallyCreateUser).Status(http.StatusCreated)
+	routes := api.Group()
+	routes.Route(http.MethodPost, "/complex/{id}", postComplex).Status(http.StatusCreated)
+	routes.Route(http.MethodGet, "/users/{id}", rallyGetUser)
+	routes.Route(http.MethodPost, "/users", rallyCreateUser).Status(http.StatusCreated)
 	return api
 }
 

@@ -12,7 +12,15 @@ import (
 )
 
 // Group is a set of routes sharing middlewares and declared errors. A route
-// gets those of its group and of the groups around it, the API first.
+// gets those of its group and of the groups around it, outermost first.
+// Every route is added on a group, made by API.Group or Group.Group, so a
+// function that adds routes takes a *Group:
+//
+//	func addNotes(g *rally.Group) {
+//		g.Route("GET", "/notes/{id}", getNote)
+//	}
+//
+//	addNotes(api.Group().Use(auth))
 type Group struct {
 	core        *core
 	parent      *Group
@@ -25,7 +33,9 @@ type Group struct {
 func (g *Group) Group() *Group { return &Group{core: g.core, parent: g} }
 
 // Use adds middlewares to every route of the group, outermost first. It must
-// be called before the group's first route.
+// be called before the group's first route. Middlewares wrap routes only: the
+// 404, 405 and OPTIONS answers and the document are not wrapped. For a
+// middleware that sees every request, wrap the API: mw(api).
 func (g *Group) Use(middlewares ...func(http.Handler) http.Handler) *Group {
 	registration.Lock()
 	defer registration.Unlock()
@@ -47,7 +57,7 @@ func (g *Group) Errors(errs ...error) *Group {
 
 func (g *Group) configure(method string) {
 	if g.routes {
-		panic(fmt.Errorf("rally: call %s before adding routes to the group", method))
+		panic(fmt.Errorf("rally: call %s before adding routes", method))
 	}
 }
 
@@ -119,7 +129,8 @@ type entry struct{ h http.Handler }
 func (e *entry) ServeHTTP(w http.ResponseWriter, r *http.Request) { e.h.ServeHTTP(w, r) }
 
 // Use adds middlewares to the route, inside those of its groups, outermost
-// first.
+// first. Like Errors and Status, it must be called before the API serves
+// requests.
 func (r *Route) Use(middlewares ...func(http.Handler) http.Handler) *Route {
 	registration.Lock()
 	defer registration.Unlock()
@@ -193,13 +204,10 @@ var methods = []string{
 func (c *core) register(g *Group, method, path string, in, out reflect.Type, newOp func(*plan) http.Handler) *Route {
 	registration.Lock()
 	defer registration.Unlock()
-	if method == "" || path == "" {
-		panic("rally: Route needs a method and a path")
-	}
 	route := method + " " + path
 	switch {
 	case !slices.Contains(methods, method):
-		panic(fmt.Errorf("rally: %s: unsupported method %q: use GET, HEAD, POST, PUT, PATCH, DELETE, QUERY or OPTIONS", route, method))
+		panic(fmt.Errorf("rally: %s: unsupported method %q: use one of %s", route, method, strings.Join(methods, ", ")))
 	case !strings.HasPrefix(path, "/"):
 		panic(fmt.Errorf("rally: %s: the path must start with /", route))
 	case strings.HasSuffix(path, "/"):
