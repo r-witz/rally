@@ -3,7 +3,6 @@ package rally
 import (
 	"bytes"
 	"encoding/json"
-	"slices"
 )
 
 type info struct {
@@ -40,22 +39,6 @@ type opDoc struct {
 }
 
 type pathItem map[string]*opDoc
-
-func (p pathItem) MarshalJSON() ([]byte, error) {
-	item := map[string]any{}
-	extra := map[string]*opDoc{}
-	for method, op := range p {
-		if slices.Contains(docMethods, method) {
-			item[method] = op
-		} else {
-			extra[method] = op
-		}
-	}
-	if len(extra) > 0 {
-		item["additionalOperations"] = extra
-	}
-	return json.Marshal(item)
-}
 
 type param struct {
 	Name        string  `json:"name"`

@@ -78,13 +78,6 @@ func protoAPI() *rally.API {
 	api.Route("QUERY", "/search", func(_ context.Context, in protoQuery) (protoBodyOut, error) {
 		return protoBodyOut{Age: in.Age}, nil
 	})
-	api.Route("PURGE", "/search", func(context.Context, struct{}) (struct {
-		S string `json:"s"`
-	}, error) {
-		return struct {
-			S string `json:"s"`
-		}{"purged"}, nil
-	})
 	return api
 }
 
@@ -107,9 +100,6 @@ func TestProtocol(t *testing.T) {
 	}
 	if _, err := doc.schema("paths", "/search", "query", "requestBody", "content", "application/json", "schema"); err != nil {
 		t.Errorf("row 7.4: QUERY /search is not documented: %v", err)
-	}
-	if _, err := doc.schema("paths", "/search", "additionalOperations", "PURGE", "responses", "200", "content", "application/json", "schema"); err != nil {
-		t.Errorf("row 7.4: PURGE /search is not documented: %v", err)
 	}
 	type req struct {
 		row, method, target, ct, body string
@@ -173,7 +163,6 @@ func TestProtocol(t *testing.T) {
 		{row: "3.9", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"id":"123e4567e89b12d3a456426614174000"}`, status: 422, want: `"code":"format"`},
 		{row: "9.4", method: "POST", target: "/b", ct: "application/json", body: `{"age":1,"name":"secret"}`, status: 422, want: `"code":"maxLength"`},
 		{row: "7.4", method: "QUERY", target: "/search", ct: "application/json", body: `{"age":3}`, status: 200, want: `"age":3`},
-		{row: "7.4", method: "PURGE", target: "/search", status: 200, want: `"s":"purged"`},
 		{row: "6.5", method: "POST", target: "/b", ct: "application/json", body: `{"age":1}`, status: 201, want: `"age":1`},
 		{row: "9.1", method: "POST", target: "/b", ct: "application/json", body: `{"age":"x"}`, status: 422, want: `"pointer":"/age"`},
 	} {

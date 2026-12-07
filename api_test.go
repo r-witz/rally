@@ -23,7 +23,7 @@ func TestDocumentServed(t *testing.T) {
 	}
 	w = do(api, http.MethodGet, "/docs", "")
 	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "text/html; charset=utf-8" || w.Header().Get("Content-Security-Policy") == "" ||
-		!strings.Contains(w.Body.String(), `id="api-reference"`) {
+		!strings.Contains(w.Body.String(), `id="api-reference" data-url="openapi.json"`) {
 		t.Errorf("docs: %d %v", w.Code, w.Header())
 	}
 }
@@ -106,7 +106,7 @@ func TestOperationIDs(t *testing.T) {
 	api.Route(http.MethodPost, "/notes", (&store{}).CreateNote).Doc("Creates a note.").Deprecated()
 	api.Route(http.MethodGet, "/v2/notes/{id}/{path...}", noop)
 	api.Route(http.MethodGet, "/{$}", noop)
-	api.Route("query", "/HTTPStatus", noop)
+	api.Route("QUERY", "/HTTPStatus", noop)
 	api.Route(http.MethodGet, "/user-profiles", noop)
 	api.Route(http.MethodGet, "/v2", noop)
 	for path, ops := range map[string]map[string][3]string{
@@ -141,12 +141,14 @@ func TestUnknownRoutes(t *testing.T) {
 		}{in.ID}, nil
 	})
 	api.Route(http.MethodPost, "/items", noop)
+	api.Route(http.MethodOptions, "/preflight", noop)
 
 	for _, c := range []struct{ method, target, allow, body string }{
 		{"GET", "/nope", "", `{"title":"Not Found","status":404,"detail":"no operation matches this path"}`},
 		{"GET", "/items", "POST, OPTIONS", `{"title":"Method Not Allowed","status":405,"detail":"method not allowed, see the Allow header"}`},
 		{"DELETE", "/items/3", "GET, HEAD, OPTIONS", `{"title":"Method Not Allowed","status":405,"detail":"method not allowed, see the Allow header"}`},
 		{"POST", "/openapi.json", "GET, HEAD, OPTIONS", ""},
+		{"GET", "/preflight", "OPTIONS", ""},
 	} {
 		w := do(api, c.method, c.target, "")
 		want := http.StatusNotFound

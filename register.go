@@ -81,7 +81,7 @@ func declare(where string, errs []error) []*problem {
 // parameter, "/files/{path...}" for the rest of the path, "/{$}" for the root
 // alone.
 //
-// The input's fields tagged path, query, header, cookie or auth are
+// The input's fields tagged path, query, header or cookie are
 // parameters, `path:"id"`; its other fields are the properties of the JSON
 // object in the request body. The output's fields tagged header are response
 // headers, `header:"ETag"` (a []*http.Cookie field tagged
@@ -196,7 +196,10 @@ type plan struct {
 	outEnc        encFunc
 }
 
-var docMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace", "query"}
+var methods = []string{
+	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+	http.MethodPatch, http.MethodDelete, "QUERY", http.MethodOptions,
+}
 
 func (c *core) register(g *Group, method, path, funcName string, in, out reflect.Type, newOp func(*plan) http.Handler) *Route {
 	registration.Lock()
@@ -204,11 +207,10 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 	if method == "" || path == "" {
 		panic("rally: Route needs a method and a path")
 	}
-	method = strings.ToUpper(method)
 	route := method + " " + path
 	switch {
-	case !isToken(method):
-		panic(fmt.Errorf("rally: %s: the method is not a token (RFC 9110 §9.1)", route))
+	case !slices.Contains(methods, method):
+		panic(fmt.Errorf("rally: %s: unsupported method %q: use GET, HEAD, POST, PUT, PATCH, DELETE, QUERY or OPTIONS", route, method))
 	case !strings.HasPrefix(path, "/"):
 		panic(fmt.Errorf("rally: %s: the path must start with /", route))
 	case strings.HasSuffix(path, "/"):
@@ -271,9 +273,6 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 		panic(fmt.Errorf("rally: %s: OpenAPI cannot tell %s and %s apart, which differ only by parameter names: use the same names", route, docPath, other))
 	}
 	docMethod := strings.ToLower(method)
-	if !slices.Contains(docMethods, docMethod) {
-		docMethod = method
-	}
 	if other := c.doc.Paths[docPath][docMethod]; other != nil {
 		panic(fmt.Errorf("rally: %s: OpenAPI documents it as %s %s, like operation %q", route, method, docPath, other.OperationID))
 	}

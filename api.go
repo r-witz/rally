@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"html"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -69,7 +70,7 @@ func New(config Config) *API {
 	c := &core{mux: http.NewServeMux(), config: config, registry: reg, doc: doc, operationIDs: map[string]string{}, templates: map[string]string{}}
 	if !config.HideDocs {
 		c.mux.HandleFunc("GET "+openAPIPath, c.serveSpec)
-		c.mux.Handle("GET "+docsPath, docsHandler(config.Title, openAPIPath))
+		c.mux.Handle("GET "+docsPath, docsHandler(config.Title, openAPIPath[1:]))
 	}
 	c.mux.Handle("/", notFoundHandler(c.mux))
 	return &API{root: &Group{core: c}}
@@ -124,7 +125,7 @@ func notFoundHandler(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var allowed []string
 		probe := *r
-		for _, m := range probedMethods {
+		for _, m := range methods {
 			probe.Method = m
 			if _, p := mux.Handler(&probe); p != "" && p != "/" {
 				allowed = append(allowed, m)
@@ -134,18 +135,16 @@ func notFoundHandler(mux *http.ServeMux) http.Handler {
 			writeProblem(w, newProblem(http.StatusNotFound, "no operation matches this path"))
 			return
 		}
-		w.Header().Set("Allow", strings.Join(append(allowed, http.MethodOptions), ", "))
+		if !slices.Contains(allowed, http.MethodOptions) {
+			allowed = append(allowed, http.MethodOptions)
+		}
+		w.Header().Set("Allow", strings.Join(allowed, ", "))
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		writeProblem(w, newProblem(http.StatusMethodNotAllowed, "method not allowed, see the Allow header"))
 	})
-}
-
-var probedMethods = []string{
-	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
-	http.MethodPatch, http.MethodDelete, "QUERY",
 }
 
 const scalarScript = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.75.1/dist/browser/standalone.js"

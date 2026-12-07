@@ -36,7 +36,7 @@ func main() {
 
 A handler is `func(context.Context, I) (O, error)`, where `I` and `O` are structs, named or anonymous. The **input** declares the parameters and the body the handler reads (see [Inputs](#inputs)), the **output** the headers and the body it writes (see [Outputs](#outputs)). A handler that reads or writes nothing uses `struct{}`.
 
-- **The method** is any HTTP method: `"GET"`, `"POST"`, `"QUERY"`, `"PURGE"`...
+- **The method** is `"GET"`, `"HEAD"`, `"POST"`, `"PUT"`, `"PATCH"`, `"DELETE"`, `"QUERY"` or `"OPTIONS"`. Any other method panics, lower-case ones included.
 - **The path** is an `http.ServeMux` pattern: `/notes/{id}`, `/files/{path...}`, `/{$}`.
 - **The operation ID** in the document is the handler's name (`getNote`, or `CreateNote` for the method value `store.CreateNote`); generated clients name their methods after it. An anonymous function gets one made from the method and the path: `getNotesById`. Two routes with the same operation ID panic: rename one of the handlers.
 - **The summary** is the operation ID in words (`Get note`), and **the tag** is the first segment of the path, after a version segment such as `v1` (`notes`).
@@ -198,7 +198,7 @@ rally: unknown tag "minLenght" on main.NoteInput.Title, did you mean "minLength"
 - **Fields.** Unexported fields with a parameter tag.
 - **Headers and cookies.** Invalid header and cookie names; the `Host` and `Cookie` headers (use `cookie:"name"`); a `Set-Cookie` header that is not a `[]*http.Cookie`.
 - **Types.** Unsupported types, such as interfaces, `[]byte`, arrays, maps with non-string keys, or a type with a custom `MarshalJSON`.
-- **Routes.** A path ending with `/`, two paths that differ only by parameter names, two handlers with the same name, a status out of range, an error not made by `rally.Error`, `Use` or `Errors` on a group that already has routes.
+- **Routes.** A method outside that list (`get`, `PURGE`), a path ending with `/`, two paths that differ only by parameter names, two handlers with the same name, a status out of range, an error not made by `rally.Error`, `Use` or `Errors` on a group that already has routes.
 
 ### At request time
 
@@ -327,10 +327,8 @@ Mount each API under its prefix, and put the prefix in `Config.Servers` so that 
 admin := rally.New(rally.Config{Title: "Admin API", Version: "1.0.0", Servers: []string{"/admin"}})
 
 mux := http.NewServeMux()
-mux.Handle("/admin/", http.StripPrefix("/admin", admin)) // the document is at /admin/openapi.json
+mux.Handle("/admin/", http.StripPrefix("/admin", admin)) // the document is at /admin/openapi.json, the reference at /admin/docs
 ```
-
-The reference page reads the document at `/openapi.json`, from the root of the site: under a prefix, it does not find it.
 
 ### Query strings in middlewares
 
@@ -364,6 +362,7 @@ rally serves JSON APIs, and it checks and documents every value a handler reads 
 - **Forms, XML, CSV and other non-JSON bodies.** rally reads and writes JSON only: one format to check and document.
 - **`[]byte`, arrays, maps with non-string keys, interfaces other than `any`.** The first three have no exact JSON form, and rally cannot see what an interface holds.
 - **`*http.Request` in handlers.** Everything a handler reads is declared and checked.
+- **Other HTTP methods.** `TRACE` echoes the request and `CONNECT` opens a tunnel: neither answers with JSON. WebDAV methods (`PROPFIND`, `MKCOL`...) carry XML, and `PURGE` or `BAN` are not standard.
 - **Optional request bodies.** A route with body fields requires a body. Make the fields optional instead (`omitempty`), or add a second route.
 - **Undocumented routes.** Every route of an API is in its document. Serve other routes next to the API: see [Routes outside the API](#routes-outside-the-api).
 - **Error formats other than RFC 9457 problem details.** Every error has the same standard format.

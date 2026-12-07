@@ -289,8 +289,11 @@ func TestRegistrationPanics(t *testing.T) {
 		{"nil handler", "Route got a nil handler", func(api *API) {
 			api.Route(http.MethodGet, "/x", (func(context.Context, struct{}) (struct{}, error))(nil))
 		}},
-		{"method that is not a token", "the method is not a token", func(api *API) {
-			api.Route("PURGE /x", "/x", noop)
+		{"method outside the list", `PURGE /x: unsupported method "PURGE": use GET, HEAD, POST, PUT, PATCH, DELETE, QUERY or OPTIONS`, func(api *API) {
+			api.Route("PURGE", "/x", noop)
+		}},
+		{"lower-case method", `unsupported method "get"`, func(api *API) {
+			api.Route("get", "/x", noop)
 		}},
 		{"input that is not a struct", "the handler's input and output must be structs", func(api *API) {
 			api.Route(http.MethodGet, "/x", func(context.Context, *int) (struct{}, error) { return struct{}{}, nil })
