@@ -1,7 +1,6 @@
 package rally
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"reflect"
@@ -113,7 +112,11 @@ func TestRules(t *testing.T) {
 
 func TestFloatRules(t *testing.T) {
 	api := newAPI()
-	api.Group().Route(http.MethodPost, "/x", postX6)
+	api.Group().Route(http.MethodPost, "/x", handle[struct {
+		Rate  float32 `query:"rate" maximum:"0.1" default:"0"`
+		Any   float64 `query:"any" minimum:"0" default:"0"`
+		Ratio float32 `json:"ratio" minimum:"0.7" enum:"0.7,0.9"`
+	}, struct{}])
 	for _, c := range []struct {
 		query, body string
 		want        int
@@ -162,12 +165,4 @@ func TestExclusiveBoundsAndMultipleOf(t *testing.T) {
 			t.Errorf("%s:\n got %q\nwant %q (%v)", in, describe(errs), want, err)
 		}
 	}
-}
-
-func postX6(ctx context.Context, in struct {
-	Rate  float32 `query:"rate" maximum:"0.1" default:"0"`
-	Any   float64 `query:"any" minimum:"0" default:"0"`
-	Ratio float32 `json:"ratio" minimum:"0.7" enum:"0.7,0.9"`
-}) (struct{}, error) {
-	return struct{}{}, nil
 }

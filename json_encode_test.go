@@ -2,7 +2,6 @@ package rally
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -121,25 +120,26 @@ func TestMoreEdges(t *testing.T) {
 	if v, errs, err := ourDecode[outer](t, `{"a":2}`); err != nil || len(errs) > 0 || v.A != 2 || v.inner.A != 0 {
 		t.Errorf("shallower field wins: %+v %v %v", v, errs, err)
 	}
-	for _, tag := range []string{`json:"f" bad`} {
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					t.Errorf("%s: %v", tag, r)
-				}
-			}()
-			checkTags("T.F", reflect.StructTag(tag), fieldTags)
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("malformed tag: %v", r)
+			}
 		}()
-	}
+		checkTags("T.F", `json:"f" bad`, fieldTags)
+	}()
 	api := newAPI()
-	api.Group().Route(http.MethodGet, "/x", getX)
+	api.Group().Route(http.MethodGet, "/x", handle[struct {
+		hidden int
+		N      int `query:"n"`
+	}, struct{}])
 	if w := do(api, http.MethodGet, "/x?n=1", ""); w.Code != http.StatusNoContent {
 		t.Errorf("unexported field: %d", w.Code)
 	}
 	type withDefault struct {
 		S string `json:"s" default:"x"`
 	}
-	routeBody(bodyHandler[withDefault])(api)
+	routeBody[withDefault](api)
 	api.core.registry.schemas["withDefault"].Properties[0].schema.Default = code{"bad"}
 	if _, err := api.OpenAPI(); err == nil {
 		t.Error("OpenAPIJSON: no error for a property")
@@ -248,11 +248,4 @@ func TestEncodeAppendText(t *testing.T) {
 			t.Errorf("%q: got %s %v, want %s", s, got, err, want)
 		}
 	}
-}
-
-func getX(ctx context.Context, in struct {
-	hidden int
-	N      int `query:"n"`
-}) (struct{}, error) {
-	return struct{}{}, nil
 }

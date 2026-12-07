@@ -126,7 +126,9 @@ func TestMalformedQueries(t *testing.T) {
 	}
 	api := newAPI()
 	api.Group().Route(http.MethodGet, "/health", noop)
-	api.Group().Route(http.MethodGet, "/me", getMe)
+	api.Group().Route(http.MethodGet, "/me", handle[struct {
+		ID string `header:"X-Id"`
+	}, struct{}])
 	if got := problems(do(api, http.MethodGet, "/health?verbose=true&api_key=k", "")); !slices.Equal(got, []string{
 		"query.verbose: additionalProperties", "query.api_key: additionalProperties",
 	}) {
@@ -168,7 +170,10 @@ func TestParamErrors(t *testing.T) {
 
 func TestParamErrorsCapped(t *testing.T) {
 	api := newAPI()
-	api.Group().Route(http.MethodPost, "/x", postX)
+	api.Group().Route(http.MethodPost, "/x", handle[struct {
+		IDs []int `query:"ids"`
+		N   int   `json:"n"`
+	}, struct{}])
 	for _, body := range []string{`{"n":1}`, `{"n":"x"}`} {
 		w := do(api, http.MethodPost, "/x?ids="+strings.Repeat("x&ids=", 999)+"x", body)
 		var got problem
@@ -331,19 +336,6 @@ func TestCookies(t *testing.T) {
 
 func getItemsById(ctx context.Context, in paramsInput) (paramsEcho, error) {
 	return paramsEcho{in.ID, in.Limit, in.Size, in.Cursor, in.Tags, in.Ex, in.Since, in.Auth, in.Flag, in.Page}, nil
-}
-
-func getMe(ctx context.Context, in struct {
-	ID string `header:"X-Id"`
-}) (struct{}, error) {
-	return struct{}{}, nil
-}
-
-func postX(ctx context.Context, in struct {
-	IDs []int `query:"ids"`
-	N   int   `json:"n"`
-}) (struct{}, error) {
-	return struct{}{}, nil
 }
 
 func getX2(ctx context.Context, in struct {
