@@ -159,10 +159,6 @@ func fieldsOf(root reflect.Type) []*field {
 			sf := t.Field(i)
 			where := t.String() + "." + sf.Name
 			tag := sf.Tag.Get("json")
-			if sf.Name == "_" || tag == "-" {
-				checkTags(where, sf.Tag, ignoredTags)
-				continue
-			}
 			name, opts, _ := strings.Cut(tag, ",")
 			if sf.Anonymous && name == "" {
 				checkTags(where, sf.Tag, ignoredTags)
@@ -174,7 +170,7 @@ func fieldsOf(root reflect.Type) []*field {
 					continue
 				}
 			}
-			if !sf.IsExported() {
+			if sf.Name == "_" || tag == "-" || !sf.IsExported() {
 				checkTags(where, sf.Tag, ignoredTags)
 				continue
 			}
@@ -291,13 +287,13 @@ var (
 
 var unsupportedTags = map[string]string{
 	"format":               "use pattern; time.Time and uuid.UUID fields are documented with their format",
-	"nullable":             "a pointer accepts null, unless omitempty",
+	"nullable":             "a pointer accepts null, unless omitempty or omitzero",
 	"additionalProperties": "unknown properties are always rejected",
 	"contentType":          "bodies are application/json",
 	"timeFormat":           "time.Time values are RFC 3339, use a string for another format",
 	"readOnly":             "give requests and responses their own types",
 	"writeOnly":            "give requests and responses their own types",
-	"patternDescription":   "the error message shows the pattern",
+	"patternDescription":   "the error gives the pattern in expected",
 	"const":                "use enum with one value", "dependentRequired": "",
 	"hidden": "", "encoding": "", "deprecated": "deprecate the whole route with Route.Deprecated",
 	"auth":     "authenticate in a middleware, which passes the user to handlers through the request context",
@@ -385,7 +381,7 @@ func oneEditApart(a, b string) bool {
 }
 
 func closeTo(name, known string) bool {
-	return strings.EqualFold(name, known) || (len(known) >= 6 || slices.Contains(inNames[:], known) && len(known) >= 4) && oneEditApart(name, known)
+	return strings.EqualFold(name, known) || (len(known) >= 6 || slices.Contains(inNames[:], known)) && oneEditApart(name, known)
 }
 
 func unsupportedTag(name, where string) {

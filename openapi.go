@@ -68,40 +68,43 @@ type header struct {
 }
 
 type schema struct {
-	Ref                  string             `json:"$ref,omitempty"`
-	Type                 string             `json:"type,omitempty"`
-	Nullable             bool               `json:"-"`
-	Format               string             `json:"format,omitempty"`
-	Description          string             `json:"description,omitempty"`
-	Default              any                `json:"default,omitempty"`
-	Examples             []any              `json:"examples,omitempty"`
-	Enum                 []any              `json:"enum,omitempty"`
-	Items                *schema            `json:"items,omitempty"`
-	Properties           map[string]*schema `json:"properties,omitempty"`
-	AdditionalProperties any                `json:"additionalProperties,omitempty"`
-	Required             []string           `json:"required,omitempty"`
-	Minimum              json.Number        `json:"minimum,omitempty"`
-	Maximum              json.Number        `json:"maximum,omitempty"`
-	ExclusiveMinimum     json.Number        `json:"exclusiveMinimum,omitempty"`
-	ExclusiveMaximum     json.Number        `json:"exclusiveMaximum,omitempty"`
-	MultipleOf           json.Number        `json:"multipleOf,omitempty"`
-	MinLength            *int               `json:"minLength,omitempty"`
-	MaxLength            *int               `json:"maxLength,omitempty"`
-	Pattern              string             `json:"pattern,omitempty"`
-	MinItems             *int               `json:"minItems,omitempty"`
-	MaxItems             *int               `json:"maxItems,omitempty"`
-	UniqueItems          bool               `json:"uniqueItems,omitempty"`
-	MinProperties        *int               `json:"minProperties,omitempty"`
-	MaxProperties        *int               `json:"maxProperties,omitempty"`
-	AnyOf                []*schema          `json:"anyOf,omitempty"`
+	Ref                  string      `json:"$ref,omitempty"`
+	Type                 string      `json:"type,omitempty"`
+	Nullable             bool        `json:"-"`
+	Format               string      `json:"format,omitempty"`
+	Description          string      `json:"description,omitempty"`
+	Default              any         `json:"default,omitempty"`
+	Examples             []any       `json:"examples,omitempty"`
+	Enum                 []any       `json:"enum,omitempty"`
+	Items                *schema     `json:"items,omitempty"`
+	Properties           []property  `json:"-"`
+	AdditionalProperties any         `json:"additionalProperties,omitempty"`
+	Required             []string    `json:"required,omitempty"`
+	Minimum              json.Number `json:"minimum,omitempty"`
+	Maximum              json.Number `json:"maximum,omitempty"`
+	ExclusiveMinimum     json.Number `json:"exclusiveMinimum,omitempty"`
+	ExclusiveMaximum     json.Number `json:"exclusiveMaximum,omitempty"`
+	MultipleOf           json.Number `json:"multipleOf,omitempty"`
+	MinLength            *int        `json:"minLength,omitempty"`
+	MaxLength            *int        `json:"maxLength,omitempty"`
+	Pattern              string      `json:"pattern,omitempty"`
+	MinItems             *int        `json:"minItems,omitempty"`
+	MaxItems             *int        `json:"maxItems,omitempty"`
+	UniqueItems          bool        `json:"uniqueItems,omitempty"`
+	MinProperties        *int        `json:"minProperties,omitempty"`
+	MaxProperties        *int        `json:"maxProperties,omitempty"`
+	AnyOf                []*schema   `json:"anyOf,omitempty"`
+}
 
-	propertyOrder []string
+type property struct {
+	name   string
+	schema *schema
 }
 
 func (s *schema) MarshalJSON() ([]byte, error) {
 	type plain schema
 	tmp := *(*plain)(s)
-	tmp.Type, tmp.Properties = "", nil
+	tmp.Type = ""
 	rest, err := json.Marshal(&tmp)
 	if err != nil {
 		return nil, err
@@ -126,12 +129,12 @@ func (s *schema) MarshalJSON() ([]byte, error) {
 			b.WriteByte(',')
 		}
 		b.WriteString(`"properties":{`)
-		for i, name := range s.propertyOrder {
+		for i, p := range s.Properties {
 			if i > 0 {
 				b.WriteByte(',')
 			}
-			k, _ := json.Marshal(name)
-			v, err := json.Marshal(s.Properties[name])
+			k, _ := json.Marshal(p.name)
+			v, err := json.Marshal(p.schema)
 			if err != nil {
 				return nil, err
 			}

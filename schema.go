@@ -80,15 +80,13 @@ func (r *registry) schema(t reflect.Type, hint string) *schema {
 		return &schema{}
 	}
 	switch kindOf(t) {
-	case kindText:
+	case kindText, kindString:
 		switch t {
 		case timeType:
 			return &schema{Type: "string", Format: "date-time"}
 		case uuidType:
 			return &schema{Type: "string", Format: "uuid"}
 		}
-		return &schema{Type: "string"}
-	case kindString:
 		return &schema{Type: "string"}
 	case kindBool:
 		return &schema{Type: "boolean"}
@@ -124,11 +122,11 @@ func intSchema(t reflect.Type) *schema {
 }
 
 func (r *registry) itemSchema(t reflect.Type) *schema {
-	return r.valueSchema(t, "", kindOf(t) == kindPointer, nil, nil)
+	return r.valueSchema(t, kindOf(t) == kindPointer, nil, nil)
 }
 
-func (r *registry) valueSchema(t reflect.Type, hint string, nullable bool, rules, items *rules) *schema {
-	s := r.schema(t, hint)
+func (r *registry) valueSchema(t reflect.Type, nullable bool, rules, items *rules) *schema {
+	s := r.schema(t, "")
 	if nullable {
 		if s.Ref != "" {
 			s = &schema{AnyOf: []*schema{s, {Type: "null"}}}
@@ -173,10 +171,6 @@ func applyRules(s *schema, r *rules) {
 	}
 }
 
-func (r *registry) problemSchema() *schema {
-	return r.structRef(problemType, "")
-}
-
 func (r *registry) structRef(t reflect.Type, hint string) *schema {
 	name := schemaName(t)
 	switch {
@@ -185,35 +179,26 @@ func (r *registry) structRef(t reflect.Type, hint string) *schema {
 	case name == "":
 		name = pascal(hint)
 	}
-	r.add(name, t)
-	return &schema{Ref: schemaRefPrefix + name}
-}
-
-func (r *registry) add(name string, t reflect.Type) {
-	r.claim(name, t)
-	if _, ok := r.schemas[name]; !ok {
-		s := &schema{}
-		r.schemas[name] = s
-		*s = *r.structSchema(t)
-	}
-}
-
-func (r *registry) claim(name string, t reflect.Type) {
 	if !validSchemaName(name) {
 		panic(fmt.Errorf("rally: schema name %q of %s is not valid in OpenAPI, which allows ASCII letters, digits, \".\", \"_\" and \"-\": "+
-			"rename the type, or the operation of an anonymous body", name, t))
+			"rename the type, or give the anonymous body a named type", name, t))
 	}
 	if other, ok := r.types[name]; ok && other != t {
 		panic(fmt.Errorf("rally: schema name %q is used by both %s and %s, rename one of them", name, other, t))
 	}
 	r.types[name] = t
+	if _, ok := r.schemas[name]; !ok {
+		s := &schema{}
+		r.schemas[name] = s
+		*s = *r.structSchema(t)
+	}
+	return &schema{Ref: schemaRefPrefix + name}
 }
 
 func (r *registry) structSchema(t reflect.Type) *schema {
-	s := &schema{Type: "object", Properties: map[string]*schema{}, AdditionalProperties: false}
+	s := &schema{Type: "object", AdditionalProperties: false}
 	for _, f := range fieldsOf(t) {
-		s.Properties[f.name] = r.fieldSchema(f)
-		s.propertyOrder = append(s.propertyOrder, f.name)
+		s.Properties = append(s.Properties, property{f.name, r.fieldSchema(f)})
 		if r.input && f.required || !r.input && omitFunc(f) == nil {
 			s.Required = append(s.Required, f.name)
 		}
@@ -226,7 +211,7 @@ func (r *registry) fieldSchema(f *field) *schema {
 	if !r.input {
 		rules, items, def = enumOnly(f.rules), enumOnly(f.items), nil
 	}
-	s := r.valueSchema(f.typ, "", f.nullable, rules, items)
+	s := r.valueSchema(f.typ, f.nullable, rules, items)
 	if def != nil {
 		s.Default = json.RawMessage(def)
 	}

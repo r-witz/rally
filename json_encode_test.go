@@ -140,7 +140,7 @@ func TestMoreEdges(t *testing.T) {
 		S string `json:"s" default:"x"`
 	}
 	routeBody(bodyHandler[withDefault])(api)
-	api.root.core.registry.schemas["withDefault"].Properties["s"].Default = code{"bad"}
+	api.root.core.registry.schemas["withDefault"].Properties[0].schema.Default = code{"bad"}
 	if _, err := api.OpenAPI(); err == nil {
 		t.Error("OpenAPIJSON: no error for a property")
 	}

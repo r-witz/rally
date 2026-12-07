@@ -65,13 +65,13 @@ func TestIntegerBounds(t *testing.T) {
 		U64 uint64 `json:"u64"`
 		Lim int8   `json:"lim" minimum:"-500" maximum:"10"`
 	}](), "Ints")
-	b, _ := json.Marshal(r.schemas["Ints"].Properties)
-	want := `{"i32":{"type":"integer","format":"int32","minimum":-2147483648,"maximum":2147483647},` +
-		`"i8":{"type":"integer","format":"int32","minimum":-128,"maximum":127},` +
-		`"lim":{"type":"integer","format":"int32","minimum":-128,"maximum":10},` +
+	b, _ := json.Marshal(&schema{Properties: r.schemas["Ints"].Properties})
+	want := `{"properties":{"i8":{"type":"integer","format":"int32","minimum":-128,"maximum":127},` +
+		`"i32":{"type":"integer","format":"int32","minimum":-2147483648,"maximum":2147483647},` +
 		`"u16":{"type":"integer","format":"int32","minimum":0,"maximum":65535},` +
 		`"u32":{"type":"integer","format":"int64","minimum":0,"maximum":4294967295},` +
-		`"u64":{"type":"integer","minimum":0,"maximum":18446744073709551615}}`
+		`"u64":{"type":"integer","minimum":0,"maximum":18446744073709551615},` +
+		`"lim":{"type":"integer","format":"int32","minimum":-128,"maximum":10}}}`
 	if string(b) != want {
 		t.Errorf("got  %s\nwant %s", b, want)
 	}

@@ -20,14 +20,14 @@ type operationHandler[I, O any] struct {
 
 func (h *operationHandler[I, O]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer recoverPanic(w, r)
-	if h.hasOut && !acceptsJSON(r.Header["Accept"]) {
+	if h.outEnc != nil && !acceptsJSON(r.Header["Accept"]) {
 		writeProblem(w, errNotAcceptable)
 		return
 	}
 	s := getState()
 	defer putState(s)
 	var in I
-	if (len(h.params) > 0 || h.hasBody || r.URL.RawQuery != "") && !h.readInput(w, r, reflect.ValueOf(&in).Elem(), &s.dec) {
+	if (len(h.params) > 0 || h.bodyDec != nil || r.URL.RawQuery != "") && !h.readInput(w, r, reflect.ValueOf(&in).Elem(), &s.dec) {
 		return
 	}
 	out, err := h.handler(r.Context(), in)
@@ -37,8 +37,6 @@ func (h *operationHandler[I, O]) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	}
 	h.writeOutput(w, r, reflect.ValueOf(&out).Elem(), &s.enc)
 }
-
-var errNotAcceptable = newProblem(http.StatusNotAcceptable, "notAcceptable")
 
 func (p *plan) writeHandlerError(w http.ResponseWriter, r *http.Request, err error) {
 	if pr := asProblem(err); pr != nil && !slices.Contains(p.errStatuses, pr.Status) {
@@ -87,7 +85,7 @@ func (p *plan) readInput(w http.ResponseWriter, r *http.Request, in reflect.Valu
 		p.bindParams(d, r, in)
 	}
 	var pr *problem
-	if p.hasBody {
+	if p.bodyDec != nil {
 		pr = p.readBody(d, r, in)
 	}
 	if pr == nil {
@@ -109,6 +107,7 @@ var (
 	errParamsInvalid        = newProblem(http.StatusBadRequest, "validationFailed")
 	errBodyInvalid          = newProblem(http.StatusUnprocessableEntity, "validationFailed")
 	errTooManyParams        = newProblem(http.StatusBadRequest, "tooManyQueryParameters")
+	errNotAcceptable        = newProblem(http.StatusNotAcceptable, "notAcceptable")
 	errMalformedJSON        = newProblem(http.StatusBadRequest, "malformedJson")
 	errBodyRequired         = newProblem(http.StatusBadRequest, "bodyRequired")
 	errBodyUnreadable       = newProblem(http.StatusBadRequest, "bodyUnreadable")
@@ -215,8 +214,7 @@ func isJSONMediaType(ct string) bool {
 }
 
 func (p *plan) writeOutput(w http.ResponseWriter, r *http.Request, out reflect.Value, e *encodeState) {
-	status := p.defaultStatus
-	if p.hasOut {
+	if p.outEnc != nil {
 		if err := e.encode(p.outEnc, out); err != nil {
 			WriteError(w, r, fmt.Errorf("encoding response body: %w", err))
 			return
@@ -232,8 +230,8 @@ func (p *plan) writeOutput(w http.ResponseWriter, r *http.Request, out reflect.V
 			h[hw.key] = []string{v}
 		}
 	}
-	if !p.hasOut {
-		w.WriteHeader(status)
+	if p.outEnc == nil {
+		w.WriteHeader(p.status)
 		return
 	}
 	if _, ok := h["Content-Type"]; !ok {
@@ -242,7 +240,7 @@ func (p *plan) writeOutput(w http.ResponseWriter, r *http.Request, out reflect.V
 	if len(e.buf) > netHTTPSetsContentLengthUpTo {
 		h["Content-Length"] = []string{strconv.Itoa(len(e.buf))}
 	}
-	w.WriteHeader(status)
+	w.WriteHeader(p.status)
 	_, _ = w.Write(e.buf)
 }
 

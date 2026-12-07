@@ -54,13 +54,13 @@ func paramLocation(f reflect.StructField) (in paramIn, name string) {
 	return 0, ""
 }
 
-func newParamBinder(reg *registry, info *opInfo, f reflect.StructField, index []int) (paramBinder, *param) {
+func newParamBinder(r *Route, f reflect.StructField, index []int) (paramBinder, *param) {
 	in, name := paramLocation(f)
-	where := fmt.Sprintf("%s parameter %q of %s", inNames[in], name, info.route)
+	where := fmt.Sprintf("%s parameter %q of %s", inNames[in], name, r.route)
 	if !f.IsExported() {
 		panic(fmt.Errorf("rally: %s is the unexported field %s, which rally cannot set: export it", where, f.Name))
 	}
-	if in == inPath && !slices.Contains(pathParams(info.path), name) {
+	if in == inPath && !slices.Contains(pathParams(r.path), name) {
 		panic(fmt.Errorf("rally: %s is not in the path", where))
 	}
 	rules, items := parseRules(where, f.Tag, f.Type, paramTags[in])
@@ -79,7 +79,7 @@ func newParamBinder(reg *registry, info *opInfo, f reflect.StructField, index []
 	}
 
 	t := f.Type
-	s := reg.valueSchema(t, "", false, rules, items)
+	s := r.core.registry.valueSchema(t, false, rules, items)
 	if kindOf(t) == kindSlice {
 		if in != inQuery {
 			panic(fmt.Errorf("rally: %s: only query parameters can be lists", where))
@@ -153,12 +153,8 @@ func (p *plan) bindParams(d *decodeState, r *http.Request, in reflect.Value) {
 			}
 		case inCookie:
 			v := r.Header["Cookie"]
-			if len(v) > 1 {
-				d.addErr("duplicate", "")
-				continue
-			}
-			n := 0
-			if len(v) == 1 {
+			n := len(v)
+			if n == 1 {
 				s, n = findCookie(v[0], b.name)
 			}
 			if n > 1 {
@@ -205,17 +201,15 @@ func (p *plan) parseQuery(d *decodeState, raw string) []queryValue {
 		}
 		k, v, _ := strings.Cut(pair, "=")
 		i := p.queryParam(k)
-		d.param = ""
-		if i >= 0 {
-			d.param = p.params[i].name
-		}
 		if i < 0 {
+			d.param = ""
 			if name, ok := unescapeQuery(d, k); ok {
 				d.param = name
 				d.addErr("additionalProperties", "")
 			}
 			continue
 		}
+		d.param = p.params[i].name
 		s, ok := unescapeQuery(d, v)
 		switch {
 		case !ok:
@@ -242,11 +236,7 @@ func (p *plan) queryParam(rawKey string) int {
 
 func unescapeQuery(d *decodeState, s string) (string, bool) {
 	u, err := url.QueryUnescape(s)
-	switch {
-	case err != nil:
-		d.addErr("syntax", "")
-		return "", false
-	case !utf8.ValidString(u):
+	if err != nil || !utf8.ValidString(u) {
 		d.addErr("syntax", "")
 		return "", false
 	}

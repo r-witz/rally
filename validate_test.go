@@ -99,13 +99,13 @@ func TestRules(t *testing.T) {
 	r := newRegistry()
 	r.input = true
 	r.schema(reflect.TypeFor[rules](), "rules")
-	b, _ := json.Marshal(r.schemas["rules"].Properties)
-	want := `{"below":{"type":"number","format":"double","enum":[2.5,9.5],"maximum":9.5},` +
-		`"code":{"type":"string","maxLength":2,"pattern":"^[a-z]*$"},` +
-		`"flags":{"type":"array","items":{"type":"boolean"},"maxItems":9,"uniqueItems":true},` +
-		`"ints":{"type":"array","items":{"type":"integer","format":"int64","minimum":-9223372036854775808,"maximum":9223372036854775807},"minItems":2,"maxItems":3,"uniqueItems":true},` +
+	b, _ := json.Marshal(&schema{Properties: r.schemas["rules"].Properties})
+	want := `{"properties":{"below":{"type":"number","format":"double","enum":[2.5,9.5],"maximum":9.5},` +
 		`"level":{"type":"integer","format":"int32","enum":[1,2],"minimum":0,"maximum":255},` +
-		`"ratios":{"type":"array","items":{"type":"number","format":"double"},"uniqueItems":true}}`
+		`"code":{"type":"string","maxLength":2,"pattern":"^[a-z]*$"},` +
+		`"ints":{"type":"array","items":{"type":"integer","format":"int64","minimum":-9223372036854775808,"maximum":9223372036854775807},"minItems":2,"maxItems":3,"uniqueItems":true},` +
+		`"flags":{"type":"array","items":{"type":"boolean"},"maxItems":9,"uniqueItems":true},` +
+		`"ratios":{"type":"array","items":{"type":"number","format":"double"},"uniqueItems":true}}}`
 	if string(b) != want {
 		t.Errorf("got  %s\nwant %s", b, want)
 	}
