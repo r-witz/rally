@@ -81,7 +81,7 @@ func declare(where string, errs []error) []*problem {
 // parameter, "/files/{path...}" for the rest of the path, "/{$}" for the root
 // alone.
 //
-// The input's fields tagged path, query, header, cookie or auth are
+// The input's fields tagged path, query, header or cookie are
 // parameters, `path:"id"`; its other fields are the properties of the JSON
 // object in the request body. The output's fields tagged header are response
 // headers, `header:"ETag"` (a []*http.Cookie field tagged
@@ -198,13 +198,17 @@ type plan struct {
 
 var docMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace", "query"}
 
+var standardMethods = []string{
+	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+	http.MethodDelete, http.MethodOptions, http.MethodTrace, http.MethodConnect, "QUERY",
+}
+
 func (c *core) register(g *Group, method, path, funcName string, in, out reflect.Type, newOp func(*plan) http.Handler) *Route {
 	registration.Lock()
 	defer registration.Unlock()
 	if method == "" || path == "" {
 		panic("rally: Route needs a method and a path")
 	}
-	method = strings.ToUpper(method)
 	route := method + " " + path
 	switch {
 	case !isToken(method):
@@ -215,6 +219,14 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 		panic(fmt.Errorf("rally: %s matches every path below it: end it with {$} to match only this path", route))
 	case in.Kind() != reflect.Struct || out.Kind() != reflect.Struct:
 		panic(fmt.Errorf("rally: %s: the handler's input and output must be structs", route))
+	}
+	if up := strings.ToUpper(method); up != method {
+		panic(fmt.Errorf("rally: %s: methods are case-sensitive, did you mean %q?", route, up))
+	}
+	for _, m := range standardMethods {
+		if method != m && oneEditApart(method, m) {
+			panic(fmt.Errorf("rally: %s: unknown method %q, did you mean %q?", route, method, m))
+		}
 	}
 	id := operationID(funcName, method, path)
 	if prev, ok := c.operationIDs[id]; ok {
@@ -278,6 +290,9 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 		panic(fmt.Errorf("rally: %s: OpenAPI documents it as %s %s, like operation %q", route, method, docPath, other.OperationID))
 	}
 	c.mux.Handle(route, h)
+	if !slices.Contains(c.methods, method) {
+		c.methods = append(c.methods, method)
+	}
 	c.templates[template] = docPath
 	if c.doc.Paths[docPath] == nil {
 		c.doc.Paths[docPath] = pathItem{}
