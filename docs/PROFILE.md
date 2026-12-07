@@ -108,10 +108,10 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 
 | # | Behaviour | Reference | Class | Test | Status |
 |---|---|---|---|---|---|
-| 7.1 | A path that exists with other methods, custom ones such as `PURGE` included, gets a 405 with the complete `Allow` list. | RFC 9110 §15.5.6 (MUST send Allow) | R | `TestProtocol`, `TestUnknownRoutes` | ✅ |
+| 7.1 | A path that exists with other methods gets a 405 with the complete `Allow` list. | RFC 9110 §15.5.6 (MUST send Allow) | R | `TestProtocol`, `TestUnknownRoutes` | ✅ |
 | 7.2 | `HEAD` is served for every `GET`, without a body. | RFC 9110 §9.1, §9.3.2 | R | `TestProtocol` | ✅ |
 | 7.3 | `OPTIONS` on an existing path gets a 204 with `Allow`; CORS preflights are left to a middleware wrapping the API. | RFC 9110 §9.3.7 (servers need not implement OPTIONS; when they do, they SHOULD send Allow) | S | `TestProtocol`, `TestUnknownRoutes` | ✅ |
-| 7.4 | Every method is documented: `QUERY` under the `query` field of its path, a method without a field of its own (`PURGE`, WebDAV methods...) under `additionalOperations`, keyed by the method. A method that is not a token panics, and so does a method with lower-case letters (`get`: methods are case-sensitive) or a misspelled standard method (`GTE`, one edit away from `GET`). | RFC 10008; RFC 9110 §9.1 (a method is a token); OAS 3.2.1 Path Item Object (`query`, `additionalOperations`) | R | `TestProtocol`, `TestRegistrationPanics` | ✅ |
+| 7.4 | Only `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `QUERY` and `OPTIONS` are accepted; any other method panics, lower-case ones included (methods are case-sensitive). Each is documented under its own field of the path, `QUERY` under `query`. | RFC 9110 §9; RFC 5789 (PATCH); RFC 10008 (QUERY); OAS 3.2.1 Path Item Object (`query`) | P | `TestProtocol`, `TestRegistrationPanics` | ✅ |
 | 7.5 | A path ending with `/` panics at registration (no redirect, no subtree). | rally policy; Go 1.26 redirects with 307 | P | `TestRegistrationPanics` | ✅ |
 
 ## 8. Responses

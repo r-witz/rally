@@ -141,9 +141,6 @@ func TestUnknownRoutes(t *testing.T) {
 		}{in.ID}, nil
 	})
 	api.Route(http.MethodPost, "/items", noop)
-	api.Route("PURGE", "/cache", noop)
-	api.Route(http.MethodOptions, "/cache", noop)
-	api.Route("PURGE", "/cache/{key}", noop)
 	api.Route(http.MethodOptions, "/preflight", noop)
 
 	for _, c := range []struct{ method, target, allow, body string }{
@@ -151,8 +148,6 @@ func TestUnknownRoutes(t *testing.T) {
 		{"GET", "/items", "POST, OPTIONS", `{"title":"Method Not Allowed","status":405,"detail":"method not allowed, see the Allow header"}`},
 		{"DELETE", "/items/3", "GET, HEAD, OPTIONS", `{"title":"Method Not Allowed","status":405,"detail":"method not allowed, see the Allow header"}`},
 		{"POST", "/openapi.json", "GET, HEAD, OPTIONS", ""},
-		{"GET", "/cache/k", "PURGE, OPTIONS", ""},
-		{"GET", "/cache", "PURGE, OPTIONS", ""},
 		{"GET", "/preflight", "OPTIONS", ""},
 	} {
 		w := do(api, c.method, c.target, "")
@@ -167,9 +162,6 @@ func TestUnknownRoutes(t *testing.T) {
 	}
 	if w := do(api, "OPTIONS", "/items/3", ""); w.Code != http.StatusNoContent || w.Header().Get("Allow") != "GET, HEAD, OPTIONS" || w.Body.Len() != 0 {
 		t.Errorf("OPTIONS /items/3: %d %v %s", w.Code, w.Header(), w.Body.String())
-	}
-	if w := do(api, "OPTIONS", "/cache/k", ""); w.Code != http.StatusNoContent || w.Header().Get("Allow") != "PURGE, OPTIONS" {
-		t.Errorf("OPTIONS /cache/k: %d %v", w.Code, w.Header())
 	}
 	if w := do(api, "OPTIONS", "/nope", ""); w.Code != http.StatusNotFound {
 		t.Errorf("OPTIONS /nope: %d", w.Code)

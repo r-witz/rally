@@ -196,11 +196,9 @@ type plan struct {
 	outEnc        encFunc
 }
 
-var docMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace", "query"}
-
-var standardMethods = []string{
-	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
-	http.MethodDelete, http.MethodOptions, http.MethodTrace, http.MethodConnect, "QUERY",
+var methods = []string{
+	http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+	http.MethodPatch, http.MethodDelete, "QUERY", http.MethodOptions,
 }
 
 func (c *core) register(g *Group, method, path, funcName string, in, out reflect.Type, newOp func(*plan) http.Handler) *Route {
@@ -211,22 +209,14 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 	}
 	route := method + " " + path
 	switch {
-	case !isToken(method):
-		panic(fmt.Errorf("rally: %s: the method is not a token (RFC 9110 §9.1)", route))
+	case !slices.Contains(methods, method):
+		panic(fmt.Errorf("rally: %s: unsupported method %q: use GET, HEAD, POST, PUT, PATCH, DELETE, QUERY or OPTIONS", route, method))
 	case !strings.HasPrefix(path, "/"):
 		panic(fmt.Errorf("rally: %s: the path must start with /", route))
 	case strings.HasSuffix(path, "/"):
 		panic(fmt.Errorf("rally: %s matches every path below it: end it with {$} to match only this path", route))
 	case in.Kind() != reflect.Struct || out.Kind() != reflect.Struct:
 		panic(fmt.Errorf("rally: %s: the handler's input and output must be structs", route))
-	}
-	if up := strings.ToUpper(method); up != method {
-		panic(fmt.Errorf("rally: %s: methods are case-sensitive, did you mean %q?", route, up))
-	}
-	for _, m := range standardMethods {
-		if method != m && oneEditApart(method, m) {
-			panic(fmt.Errorf("rally: %s: unknown method %q, did you mean %q?", route, method, m))
-		}
 	}
 	id := operationID(funcName, method, path)
 	if prev, ok := c.operationIDs[id]; ok {
@@ -283,16 +273,10 @@ func (c *core) register(g *Group, method, path, funcName string, in, out reflect
 		panic(fmt.Errorf("rally: %s: OpenAPI cannot tell %s and %s apart, which differ only by parameter names: use the same names", route, docPath, other))
 	}
 	docMethod := strings.ToLower(method)
-	if !slices.Contains(docMethods, docMethod) {
-		docMethod = method
-	}
 	if other := c.doc.Paths[docPath][docMethod]; other != nil {
 		panic(fmt.Errorf("rally: %s: OpenAPI documents it as %s %s, like operation %q", route, method, docPath, other.OperationID))
 	}
 	c.mux.Handle(route, h)
-	if !slices.Contains(c.methods, method) {
-		c.methods = append(c.methods, method)
-	}
 	c.templates[template] = docPath
 	if c.doc.Paths[docPath] == nil {
 		c.doc.Paths[docPath] = pathItem{}
