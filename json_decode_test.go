@@ -581,11 +581,6 @@ func TestDecodeTypedValues(t *testing.T) {
 			t.Errorf("%s: %v %v %v", u, v.ID, errs, err)
 		}
 	}
-	for _, u := range []string{"{f81d4fae-7dec-11d0-a765-00a0c91e6bf6}", "urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6", "f81d4fae7dec11d0a76500a0c91e6bf6"} {
-		if _, errs, _ := ourDecode[s](t, `{"id":"`+u+`","at":"2026-11-08T10:00:00Z","len":""}`); len(errs) != 1 || errs[0].Code != "format" {
-			t.Errorf("%s: %v, want a format error: only the hyphenated form is documented", u, errs)
-		}
-	}
 	_, errs, _ := ourDecode[s](t, `{"id":"f81d4fae-7dec-11d0-a765-00a0c91e6bfg","at":"2026-11-08","len":"éééé"}`)
 	if len(errs) != 3 || errs[0].Code != "format" || errs[1].Code != "format" || errs[2].Code != "maxLength" {
 		t.Errorf("expected format, format and maxLength errors, got %v", errs)

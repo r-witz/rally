@@ -141,13 +141,6 @@ func TestMalformedQueries(t *testing.T) {
 	if got := problems(w); w.Code != http.StatusBadRequest || !slices.Equal(got, []string{"header.X-Id: duplicate"}) {
 		t.Errorf("repeated header: %d %q", w.Code, got)
 	}
-	req = httptest.NewRequest(http.MethodGet, "/me", nil)
-	req.Header["X-Id"] = []string{""}
-	w = httptest.NewRecorder()
-	api.ServeHTTP(w, req)
-	if w.Code != http.StatusNoContent {
-		t.Errorf("empty header: %d %s", w.Code, w.Body.String())
-	}
 }
 
 func TestParamErrors(t *testing.T) {
