@@ -45,7 +45,7 @@ type decodeState struct {
 	in      string
 	param   string
 	frames  []frame
-	errs    []ErrorDetail
+	errs    []errorDetail
 	scratch []byte
 	body    []byte
 	query   []queryValue
@@ -391,7 +391,7 @@ func (d *decodeState) addErr(code, msg string) {
 	if len(d.errs) < maxErrors {
 		pointer := d.pointer()
 		d.pointerBytes += len(pointer)
-		d.errs = append(d.errs, ErrorDetail{Detail: msg, Code: code, In: d.in, Pointer: pointer, Parameter: d.param})
+		d.errs = append(d.errs, errorDetail{Detail: msg, Code: code, In: d.in, Pointer: pointer, Parameter: d.param})
 	}
 	if d.inJSON && (len(d.errs) == maxErrors || d.pointerBytes > maxPointerBytes) {
 		panic(tooManyErrors{})

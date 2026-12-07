@@ -171,8 +171,7 @@ func applyRules(s *schema, r *rules) {
 }
 
 func (r *registry) problemSchema() *schema {
-	r.add("Problem", problemType)
-	return &schema{Ref: schemaRefPrefix + "Problem"}
+	return r.structRef(problemType, "")
 }
 
 func (r *registry) structRef(t reflect.Type, hint string) *schema {
@@ -245,6 +244,12 @@ func validSchemaName(name string) bool {
 }
 
 func schemaName(t reflect.Type) string {
+	switch t {
+	case problemType:
+		return "Problem"
+	case errorDetailType:
+		return "ErrorDetail"
+	}
 	name := t.Name()
 	i := strings.IndexByte(name, '[')
 	if i < 0 {

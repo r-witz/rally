@@ -42,7 +42,7 @@ func TestErrors(t *testing.T) {
 	errNotFound := Error(404, "no such thing")
 	secured := api.Group().Use(auth).Errors(errMissing)
 	secured.Route(http.MethodGet, "/missing", func(ctx context.Context, in struct{}) (struct{}, error) {
-		return struct{}{}, fmt.Errorf("thing 3: %w", errNotFound)
+		return struct{}{}, fmt.Errorf("thing 3: db password is hunter2: %w", errNotFound)
 	}).Errors(errNotFound)
 	secured.Route(http.MethodGet, "/plain", func(ctx context.Context, in struct{}) (struct{}, error) {
 		return struct{}{}, errNotFound
@@ -61,9 +61,9 @@ func TestErrors(t *testing.T) {
 		status        int
 		body, logged  string
 	}{
-		{"/missing", "", 401, `{"title":"Unauthorized","status":401,"detail":"auth: missing token"}`, ""},
+		{"/missing", "", 401, `{"title":"Unauthorized","status":401,"detail":"missing token"}`, ""},
 		{"/missing", "broken", 500, internalError, "token store down"},
-		{"/missing", "ok", 404, `{"title":"Not Found","status":404,"detail":"thing 3: no such thing"}`, ""},
+		{"/missing", "ok", 404, `{"title":"Not Found","status":404,"detail":"no such thing"}`, ""},
 		{"/plain", "ok", 404, `{"title":"Not Found","status":404,"detail":"no such thing"}`, ""},
 		{"/internal", "ok", 500, internalError, "hunter2"},
 		{"/undeclared", "ok", 500, internalError, "undeclared error"},
@@ -179,13 +179,9 @@ func TestPanics(t *testing.T) {
 	}
 }
 
-func TestErrorDetails(t *testing.T) {
-	detail := ErrorDetail{Detail: "too long", Code: "maxLength", In: "body", Pointer: "/name"}
-	err := Error(http.StatusUnprocessableEntity, "invalid", errors.New("plain"), nil, fmt.Errorf("wrapped: %w", &detail))
-	if p := asProblem(err); err.Error() != "invalid" || p.Title != "Unprocessable Entity" || !slices.Equal(p.Errors, []ErrorDetail{{Detail: "plain"}, detail}) {
-		t.Errorf("got %+v", p)
-	}
-	for want, e := range map[string]ErrorDetail{
+func TestErrorDetailText(t *testing.T) {
+	detail := errorDetail{Detail: "too long", Code: "maxLength", In: "body", Pointer: "/name"}
+	for want, e := range map[string]errorDetail{
 		"too long (body /name)":       detail,
 		"missing (query parameter q)": {Detail: "missing", In: "query", Parameter: "q"},
 		"malformed (body)":            {Detail: "malformed", In: "body"},

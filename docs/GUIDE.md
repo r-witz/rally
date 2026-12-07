@@ -254,13 +254,13 @@ Rejected values are never echoed.
 
 Where errors come from:
 
-- **Handlers** return an error made by `rally.Error(status, msg, details...)`, declared once and listed in the route's `Errors`:
+- **Handlers** return an error made by `rally.Error(status, msg)`, declared once and listed in the route's `Errors`:
   ```go
   var ErrNoteNotFound = rally.Error(404, "no such note")
 
   api.Route("GET", "/notes/{id}", getNote).Errors(ErrNoteNotFound)
   ```
-  Wrap it with `%w` to add details: `fmt.Errorf("note %d: %w", id, ErrNoteNotFound)` sends `"detail": "note 2: no such note"`. Any other error, or one whose status the route does not declare, is logged with `slog` and answered with a generic 500: the document lists every status a client can get.
+  The message is a constant: a string built at run time, such as `"db: " + err.Error()`, does not compile, so no internal text reaches clients. Wrapping the error with `%w` keeps it for `errors.Is` and your logs, and the client still gets `"detail": "no such note"`. Any other error, or one whose status the route does not declare, is logged with `slog` and answered with a generic 500: the document lists every status a client can get.
 - **Middlewares** call `rally.WriteError(w, r, err)`, which behaves the same way. Declare their errors with `Errors` on the API, the group or the route.
 - **Panics** are logged with their stack and answered with a 500.
 - **Unknown routes** get a 404, or a 405 with `Allow`; `OPTIONS` on an existing path gets a 204 with `Allow`.
