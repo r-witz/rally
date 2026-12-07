@@ -83,13 +83,13 @@ go test -run '^$' -fuzz FuzzPattern -fuzztime 60s ./internal/pattern   # tables 
 cd tests && go test ./...                                       # spec and bench (Node, when installed, is the regex reference)
 ```
 
-Coverage of the root package is 100 % for `go test .` and `tests/spec` together (`-coverpkg`). `BenchmarkHugeNumbers` keeps 1 MiB numbers linear: `multipleOf` on a million digits takes milliseconds. `TestRallyAllocations` (`tests/bench`, skipped under `-race`) fails when a request allocates more or less than the numbers quoted in [BENCHMARKS.md](BENCHMARKS.md).
+Coverage of the root package is 100 % for `go test .` and `tests/spec` together (`-coverpkg`). `BenchmarkHugeNumbers` is run by hand after a change to `number.go` (`go test -run '^$' -bench HugeNumbers`): `multipleOf` on a million digits takes milliseconds. `TestRallyAllocations` (`tests/bench`, skipped under `-race`) fails when a request allocates more or less than the numbers quoted in [BENCHMARKS.md](BENCHMARKS.md).
 
 The encoder is compared byte-for-byte with `encoding/json` (nil slices and maps aside), including 20,000 random floats and strings. Pattern tests compare with results from Node (`new RegExp(p, "u")`) and with `regexp` where the dialects agree.
 
-Registration panics are covered by one table (`TestRegistrationPanics`): a new rule adds a row there.
+Registration panics are covered by `TestRegistrationPanics`, at least one row per message: a new rule adds a row there. `TestTags` covers tag values and `TestOneDirectionPerType` types shared by requests and responses.
 
-Tests are kept when they catch a bug no other test catches. This is measured by mutation: each mutant changes one operator, constant, condition or statement of the library, and the tests that fail are recorded. On 2026-11-25, 88.6 % of the root package's mutants and 87.9 % of `internal/pattern`'s were caught; tests that caught nothing alone were removed, except those checking a property mutation cannot produce (no echo of rejected values, memory safety under GC).
+Tests are kept when they catch a bug no other test catches. This is measured by mutation: each mutant changes one operator, constant, condition or statement of the library, and the tests that fail are recorded. On 2026-12-08, 89.4 % of the root package's mutants were caught by the root tests and `tests/spec` together (86.5 % by the root tests alone); on 2026-11-25, 87.9 % of `internal/pattern`'s. Tests and panic rows that caught nothing alone were removed, keeping one row per panic message, since mutants do not change strings, and the tests checking a property mutation cannot produce (no echo of rejected values, memory safety under GC, documentation not served without `Docs`).
 
 ## Conventions
 
