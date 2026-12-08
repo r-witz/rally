@@ -12,7 +12,12 @@ import (
 
 func TestOpenAPIDocumentation(t *testing.T) {
 	api := newAPI()
-	api.Group().Route(http.MethodGet, "/a/{x}/{y}", getAByXByY).Errors(Error(404, "noA"))
+	api.Group().Route(http.MethodGet, "/a/{x}/{y}", handle[struct {
+		X int    `path:"x"`
+		Y string `path:"y"`
+	}, struct {
+		L []string `json:"l"`
+	}]).Errors(Error(404, "noA"))
 	op := docOf(api).Paths["/a/{x}/{y}"]["get"]
 	if len(op.Parameters) != 2 || op.Parameters[1].Name != "y" || op.Parameters[1].In != "path" {
 		t.Errorf("path parameters: %+v", op.Parameters)
@@ -85,17 +90,6 @@ func TestDescriptionsExamplesAndResponseEnums(t *testing.T) {
 			t.Errorf("%+v: %d %s, logs %q", c.pet, w.Code, w.Body.String(), logs.String())
 		}
 	}
-}
-
-func getAByXByY(ctx context.Context, in struct {
-	X int    `path:"x"`
-	Y string `path:"y"`
-}) (struct {
-	L []string `json:"l"`
-}, error) {
-	return struct {
-		L []string `json:"l"`
-	}{}, nil
 }
 
 func postPetsById(ctx context.Context, in struct {

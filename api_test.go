@@ -12,6 +12,12 @@ import (
 
 func noop(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }
 
+func handle[I, O any](context.Context, I) (O, error) { var o O; return o, nil }
+
+func returns[O any](o O, err error) func(context.Context, struct{}) (O, error) {
+	return func(context.Context, struct{}) (O, error) { return o, err }
+}
+
 func docOf(api *API) *document { return api.core.doc }
 
 func TestDocumentServed(t *testing.T) {
@@ -30,7 +36,9 @@ func TestDocumentServed(t *testing.T) {
 
 func TestConfig(t *testing.T) {
 	api := New(Config{Title: "Private", Version: "1", Description: "About.", Servers: []string{"https://api.example.com/v1"}})
-	api.Group().Route(http.MethodPost, "/ping", ping)
+	api.Group().Route(http.MethodPost, "/ping", handle[struct {
+		S string `json:"s"`
+	}, struct{}])
 	for _, path := range []string{"/openapi.json", "/docs"} {
 		if w := do(api, http.MethodGet, path, ""); w.Code != http.StatusNotFound || !json.Valid(w.Body.Bytes()) {
 			t.Errorf("%s served without Docs: %d %q", path, w.Code, w.Body.String())
@@ -64,7 +72,7 @@ func TestGroupsAndMiddlewares(t *testing.T) {
 	api := newAPI()
 	outer := api.Group().Use(mw("outer")).Errors(Error(429, "slowDown"))
 	inner := outer.Group().Use(mw("group")).Errors(Error(403, "forbidden")).Group().Use(mw("inner"))
-	inner.Route(http.MethodGet, "/v1/ping", pong).Use(mw("route1")).Use(mw("route2"))
+	inner.Route(http.MethodGet, "/v1/ping", returns(message{"pong"}, nil)).Use(mw("route1")).Use(mw("route2"))
 	outer.Route(http.MethodGet, "/outside", noop)
 	w := do(api, http.MethodGet, "/v1/ping", "")
 	if w.Body.String() != `{"msg":"pong"}` || !reflect.DeepEqual(trace, []string{"outer", "group", "inner", "route1", "route2"}) {
@@ -83,22 +91,14 @@ func TestGroupsAndMiddlewares(t *testing.T) {
 	}
 }
 
-func listNotes(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }
-
-type store struct{}
-
-func (*store) CreateNote(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }
-
 func TestOperationIDs(t *testing.T) {
 	api := newAPI()
-	api.Group().Route(http.MethodGet, "/notes", listNotes)
-	api.Group().Route(http.MethodPost, "/notes", (&store{}).CreateNote).Doc("Creates a note.").Deprecated()
-	api.Group().Route(http.MethodGet, "/user-groups/{id}", func(context.Context, itemID) (struct{}, error) { return struct{}{}, nil })
-	api.Group().Route(http.MethodGet, "/files/{path...}", func(context.Context, struct {
+	api.Group().Route(http.MethodGet, "/notes", noop)
+	api.Group().Route(http.MethodPost, "/notes", noop).Doc("Creates a note.").Deprecated()
+	api.Group().Route(http.MethodGet, "/user-groups/{id}", handle[itemID, struct{}])
+	api.Group().Route(http.MethodGet, "/files/{path...}", handle[struct {
 		Path string `path:"path"`
-	}) (struct{}, error) {
-		return struct{}{}, nil
-	})
+	}, struct{}])
 	api.Group().Route(http.MethodGet, "/{$}", noop)
 	for path, ops := range map[string]map[string]string{
 		"/notes":            {"get": "getNotes", "post": "postNotes"},
@@ -121,7 +121,7 @@ func TestUnknownRoutes(t *testing.T) {
 	api := newAPI()
 	api.Group().Route(http.MethodGet, "/items/{id}", getItem)
 	api.Group().Route(http.MethodPost, "/items", noop)
-	api.Group().Route(http.MethodOptions, "/preflight", preflight)
+	api.Group().Route(http.MethodOptions, "/preflight", noop)
 
 	for _, c := range []struct{ method, target, allow, body string }{
 		{"GET", "/nope", "", `{"title":"Not Found","status":404,"code":"notFound"}`},
@@ -162,7 +162,9 @@ func TestUnknownRoutes(t *testing.T) {
 
 func TestDocumentError(t *testing.T) {
 	api := newAPI()
-	api.Group().Route(http.MethodGet, "/x", getCode)
+	api.Group().Route(http.MethodGet, "/x", handle[struct {
+		C code `query:"c" default:"ok"`
+	}, struct{}])
 	docOf(api).Paths["/x"]["get"].Parameters[0].Schema.Default = code{"bad"}
 	if _, err := api.OpenAPI(); err == nil {
 		t.Error("OpenAPI: no error")
@@ -203,17 +205,9 @@ func postComplex(ctx context.Context, in complexInput) (complexOutput, error) {
 	return complexOutput{ID: in.ID, Result: complexResult{in.String, in.Time}, Message: "Created", Sort: in.Sort, Page: in.Page}, nil
 }
 
-func ping(context.Context, struct {
-	S string `json:"s"`
-}) (struct{}, error) {
-	return struct{}{}, nil
-}
-
 type message struct {
 	Msg string `json:"msg"`
 }
-
-func pong(context.Context, struct{}) (message, error) { return message{"pong"}, nil }
 
 type itemID struct {
 	ID int `path:"id"`
@@ -224,11 +218,3 @@ type item struct {
 }
 
 func getItem(_ context.Context, in itemID) (item, error) { return item(in), nil }
-
-func preflight(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }
-
-func getCode(context.Context, struct {
-	C code `query:"c" default:"ok"`
-}) (struct{}, error) {
-	return struct{}{}, nil
-}
