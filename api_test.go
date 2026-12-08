@@ -70,7 +70,7 @@ func TestGroups(t *testing.T) {
 		t.Errorf("group errors not documented: %+v", op)
 	}
 	if outside := docOf(api).Paths["/outside"]["get"]; outside.Responses["403"] != nil || outside.Responses["429"] == nil {
-		t.Errorf("errors of a sibling group documented: %+v", outside.Responses)
+		t.Errorf("errors of a subgroup documented on its parent's route: %+v", outside.Responses)
 	}
 }
 
