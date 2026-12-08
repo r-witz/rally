@@ -12,7 +12,7 @@ import (
 )
 
 // Group is a set of routes sharing declared errors. A route gets those of
-// its group and of the groups around it. Every route is added on a group,
+// its group and of the groups around it, outermost first. Every route is added on a group,
 // made by API.Group or Group.Group, so a function that adds routes takes a
 // *Group:
 //

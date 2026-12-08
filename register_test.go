@@ -317,6 +317,11 @@ func TestRegistrationPanics(t *testing.T) {
 		{"default status without a body", "a 204 response has no body", func(api *API) {
 			api.Group().Route(http.MethodGet, "/x", handle[struct{}, sBody]).Status(204)
 		}},
+		{"Errors after a route", "call Errors before adding routes", func(api *API) {
+			g := api.Group()
+			g.Route(http.MethodGet, "/x", noop)
+			g.Errors(Error(404, "x"))
+		}},
 		{"Errors after a route of a subgroup", "call Errors before adding routes", func(api *API) {
 			g := api.Group()
 			g.Group().Route(http.MethodGet, "/x", noop)

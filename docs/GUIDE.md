@@ -343,7 +343,7 @@ mux.Handle("/admin/", http.StripPrefix("/admin", admin)) // the document is at /
 
 ### Query strings in middlewares
 
-Go's `r.URL.Query()` drops the pairs that contain a `;`, which rally reads as data (see [How values are read](#how-values-are-read)): a middleware reading the query that way can see less than the handler.
+Go's `r.URL.Query()` drops the pairs that contain a `;`, which rally reads as data (see [How values are read](#how-values-are-read)): a middleware wrapping the API that reads the query that way can see less than the handler.
 
 ## What rally does not support
 
@@ -370,7 +370,7 @@ rally serves JSON APIs, and it checks and documents every value a handler reads 
 
 ### Left out
 
-- **Middlewares and authentication.** Not yet: how they attach to routes, and how their errors are checked and documented, comes in a later version. A middleware wrapping the API works, but it is outside rally: its error responses are neither in rally's format nor in the document.
+- **Middlewares, authentication and rate limiting.** Not yet: how they attach to routes, and how their errors are checked and documented, comes in a later version. A middleware wrapping the API works, but it is outside rally: its error responses are neither in rally's format nor in the document.
 - **Forms, XML, CSV and other non-JSON bodies.** rally reads and writes JSON only: one format to check and document.
 - **`[]byte`, arrays, maps with non-string keys, interfaces other than `any`.** The first three have no exact JSON form, and rally cannot see what an interface holds.
 - **`*http.Request` in handlers.** Everything a handler reads is declared and checked.
