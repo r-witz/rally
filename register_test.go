@@ -317,21 +317,10 @@ func TestRegistrationPanics(t *testing.T) {
 		{"default status without a body", "a 204 response has no body", func(api *API) {
 			api.Group().Route(http.MethodGet, "/x", handle[struct{}, sBody]).Status(204)
 		}},
-		{"Use after a route", "call Use before adding routes", func(api *API) {
-			g := api.Group()
-			g.Route(http.MethodGet, "/x", noop)
-			g.Use(func(h http.Handler) http.Handler { return h })
-		}},
 		{"Errors after a route of a subgroup", "call Errors before adding routes", func(api *API) {
 			g := api.Group()
 			g.Group().Route(http.MethodGet, "/x", noop)
 			g.Errors(Error(404, "x"))
-		}},
-		{"nil middleware", "Use got a nil middleware", func(api *API) {
-			api.Group().Use(nil)
-		}},
-		{"nil route middleware", "GET /x: Use got a nil middleware", func(api *API) {
-			api.Group().Route(http.MethodGet, "/x", noop).Use(nil)
 		}},
 		{"unexported parameter", "is the unexported field limit", routeInput[struct {
 			limit int `query:"limit"`
@@ -364,7 +353,7 @@ func TestRegistrationPanics(t *testing.T) {
 		{"invalid header name", `"X Id" is not a valid header name`, routeInput[struct {
 			H string `header:"X Id"`
 		}]},
-		{"Host header", "read Request.Host", routeInput[struct {
+		{"Host header", "into Request.Host, which rally does not read", routeInput[struct {
 			H string `header:"host"`
 		}]},
 		{"response header declared twice", "is declared twice", routeOutput[struct {
@@ -425,7 +414,7 @@ func TestRegistrationPanics(t *testing.T) {
 		{"enum value a text type rejects", "the enum value nope", routeBody[struct {
 			A netip.Addr `json:"a" enum:"10.0.0.1,nope"`
 		}]},
-		{"Transfer-Encoding header", "read Request.TransferEncoding", routeInput[struct {
+		{"Transfer-Encoding header", "into Request.TransferEncoding", routeInput[struct {
 			H string `header:"Transfer-Encoding"`
 		}]},
 		{"default status 205 with a body", "a 205 response has no body", func(api *API) {

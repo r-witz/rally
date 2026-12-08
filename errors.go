@@ -50,9 +50,9 @@ func (p *problem) Error() string { return strconv.Itoa(p.Status) + " " + p.Code 
 
 type errorCode string
 
-// Error returns an error that handlers and middlewares (see WriteError) send
-// as an RFC 9457 problem with the status and the code, a camelCase constant
-// that clients can switch on: declare the error once,
+// Error returns an error that handlers send as an RFC 9457 problem with the
+// status and the code, a camelCase constant that clients can switch on:
+// declare the error once,
 // var ErrNoteNotFound = rally.Error(404, "noteNotFound"), list it in the
 // Errors of the routes that return it, and return it. Only constants compile,
 // so clients never get text built at run time. Wrapping the error with %w
@@ -88,11 +88,7 @@ func asProblem(err error) *problem {
 	return nil
 }
 
-// WriteError writes err as an error response, as when a handler returns it:
-// an error made by Error is sent with its status, any other error is logged
-// and sent as a 500. Middlewares use it so that clients get every error in
-// the same format.
-func WriteError(w http.ResponseWriter, r *http.Request, err error) {
+func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	p := asProblem(err)
 	if p == nil {
 		slog.Default().ErrorContext(r.Context(), "unhandled error", "method", r.Method, "path", r.URL.Path, "error", err)

@@ -24,7 +24,7 @@ How rally works, for contributors. The [README](../README.md) and the [guide](GU
 | `json_decode.go` | The scanner and per-type decoders, which validate while decoding. |
 | `json_encode.go` | Per-type encoders, and the `enum` check of response fields. Output is byte-for-byte `encoding/json` with HTML escaping off, except that nil slices and maps are written `[]` and `{}`. |
 | `schema.go`, `openapi.go` | Schema registry (component names, one direction per type) and document types. |
-| `errors.go` | `Error`, `WriteError`, the problem and its error items, panic recovery. |
+| `errors.go` | `Error`, the problem and its error items, panic recovery. |
 | `internal/pattern` | The ECMAScript pattern engine behind the `pattern` tag. |
 
 ## Registration
@@ -32,12 +32,11 @@ How rally works, for contributors. The [README](../README.md) and the [guide](GU
 `Group.Route` takes the registration mutex and runs `register`, which:
 
 1. checks the method and the path, and makes the operation ID from them (`getNotesById`);
-2. builds the middleware chain, the outermost group's first;
-3. walks the input struct (`compileInput`): fields with a parameter tag become `paramBinder`s, and the fields tagged `json` (`fieldsOf` skips the located ones, and panics on a field without a tag) get a decoder of the whole input, a request schema and a claim of their types as request types;
-4. walks the output struct (`compileOutput`): `header` fields become response headers, and the fields tagged `json` get an encoder and a response schema;
-5. documents every status the route can send, and registers the handler on the API's internal mux.
+2. walks the input struct (`compileInput`): fields with a parameter tag become `paramBinder`s, and the fields tagged `json` (`fieldsOf` skips the located ones, and panics on a field without a tag) get a decoder of the whole input, a request schema and a claim of their types as request types;
+3. walks the output struct (`compileOutput`): `header` fields become response headers, and the fields tagged `json` get an encoder and a response schema;
+4. documents every status the route can send, and registers the handler on the API's internal mux.
 
-The route keeps its handler behind an `entry`, so that `Route.Use` can rebuild the chain after `register`. Tags are checked against the table for their place (`fieldTags`, `responseHeaderTags`, `paramTags`...), so a tag where it has no effect panics. `default` and `example` are rendered to JSON by one function (`jsonValue`) and checked against the rules of their field or parameter. Decoders, encoders and field lists are cached per type. A failed build is removed from the cache, so a recovered panic leaves no half-built entry.
+Tags are checked against the table for their place (`fieldTags`, `responseHeaderTags`, `paramTags`...), so a tag where it has no effect panics. `default` and `example` are rendered to JSON by one function (`jsonValue`) and checked against the rules of their field or parameter. Decoders, encoders and field lists are cached per type. A failed build is removed from the cache, so a recovered panic leaves no half-built entry.
 
 **One direction per type.** `registry.claimBody` walks every struct type reachable from a body and records whether it is a request or a response type. A type claimed both ways panics. The same walk enforces `maxItems` on request lists, and rejects defaults and rules other than `enum` declared in response-only types, except in structs reached through an embedded field, which may be shared with requests: there they are left out of the response schema. `enum` is kept in response schemas and checked by the encoder (`enumEncoder`).
 
