@@ -72,7 +72,7 @@ func TestBodies(t *testing.T) {
 			t.Errorf("body %q: %d %s", body, w.Code, w.Body.String())
 		}
 	}
-	b, _ := api.OpenAPI()
+	b := api.OpenAPI()
 	if !strings.Contains(string(b), `"postRequired","requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PostRequiredRequest"}}},"required":true}`) {
 		t.Errorf("the body is not required: %s", b)
 	}

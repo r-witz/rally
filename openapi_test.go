@@ -25,8 +25,8 @@ func TestOpenAPIDocumentation(t *testing.T) {
 	if codes := slices.Sorted(maps.Keys(op.Responses)); !slices.Equal(codes, []string{"200", "400", "404", "406", "500"}) {
 		t.Errorf("responses %v", codes)
 	}
-	if b, err := api.OpenAPI(); err != nil || !json.Valid(b) {
-		t.Fatalf("invalid document: %v", err)
+	if !json.Valid(api.OpenAPI()) {
+		t.Fatal("invalid document")
 	}
 }
 
@@ -56,10 +56,7 @@ func TestDescriptionsExamplesAndResponseEnums(t *testing.T) {
 	logs := captureLogs(t)
 	api := newAPI()
 	api.Group().Route(http.MethodPost, "/pets/{id}", postPetsById).Status(http.StatusOK)
-	b, err := api.OpenAPI()
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := api.OpenAPI()
 	for _, want := range []string{
 		`{"name":"id","in":"path","description":"The pet ID.","required":true,"schema":{"type":"integer","format":"int64","examples":[7],`,
 		`{"name":"level","in":"query","schema":{"type":"string","default":"high","examples":["low"]}}`,

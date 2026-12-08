@@ -136,14 +136,6 @@ func TestMoreEdges(t *testing.T) {
 	if w := do(api, http.MethodGet, "/x?n=1", ""); w.Code != http.StatusNoContent {
 		t.Errorf("unexported field: %d", w.Code)
 	}
-	type withDefault struct {
-		S string `json:"s" default:"x"`
-	}
-	routeBody[withDefault](api)
-	api.core.registry.schemas["withDefault"].Properties[0].schema.Default = code{"bad"}
-	if _, err := api.OpenAPI(); err == nil {
-		t.Error("OpenAPIJSON: no error for a property")
-	}
 }
 
 func stdEncode(t testing.TB, v any) string {

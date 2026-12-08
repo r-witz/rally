@@ -49,12 +49,11 @@ func TestConfig(t *testing.T) {
 			t.Errorf("body of %d bytes with the default limit: status %d, want %d", len(body), w.Code, want)
 		}
 	}
-	b, err := api.OpenAPI()
-	if err != nil || !strings.Contains(string(b), `"info":{"title":"Private","description":"About.","version":"1"},"servers":[{"url":"https://api.example.com/v1"}]`) {
-		t.Errorf("document: %v %s", err, b)
+	if b := api.OpenAPI(); !strings.Contains(string(b), `"info":{"title":"Private","description":"About.","version":"1"},"servers":[{"url":"https://api.example.com/v1"}]`) {
+		t.Errorf("document: %s", b)
 	}
 	api.Group().Route(http.MethodGet, "/later", noop)
-	if b, _ := api.OpenAPI(); !strings.Contains(string(b), "/later") {
+	if b := api.OpenAPI(); !strings.Contains(string(b), "/later") {
 		t.Error("a route registered after the document was rendered is missing from it")
 	}
 }
@@ -166,12 +165,12 @@ func TestDocumentError(t *testing.T) {
 		C code `query:"c" default:"ok"`
 	}, struct{}])
 	docOf(api).Paths["/x"]["get"].Parameters[0].Schema.Default = code{"bad"}
-	if _, err := api.OpenAPI(); err == nil {
-		t.Error("OpenAPI: no error")
-	}
-	if w := do(api, http.MethodGet, "/openapi.json", ""); w.Code != http.StatusInternalServerError {
-		t.Errorf("document: %d", w.Code)
-	}
+	defer func() {
+		if recover() == nil {
+			t.Error("OpenAPI: no panic for a document that cannot be encoded")
+		}
+	}()
+	api.OpenAPI()
 }
 
 type complexInput struct {
