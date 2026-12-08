@@ -39,10 +39,10 @@ func (h *operationHandler[I, O]) ServeHTTP(w http.ResponseWriter, r *http.Reques
 }
 
 func (p *plan) writeHandlerError(w http.ResponseWriter, r *http.Request, err error) {
-	if pr := asProblem(err); pr != nil && !slices.Contains(p.errStatuses, pr.Status) {
+	if pr := asProblem(err); pr != nil && !slices.Contains(p.codes[pr.Status], pr.Code) {
 		err = fmt.Errorf("undeclared error, list it in the route's Errors: %v", err)
 	}
-	WriteError(w, r, err)
+	writeError(w, r, err)
 }
 
 const maxQueryParams = 10000
@@ -216,7 +216,7 @@ func isJSONMediaType(ct string) bool {
 func (p *plan) writeOutput(w http.ResponseWriter, r *http.Request, out reflect.Value, e *encodeState) {
 	if p.outEnc != nil {
 		if err := e.encode(p.outEnc, out); err != nil {
-			WriteError(w, r, fmt.Errorf("encoding response body: %w", err))
+			writeError(w, r, fmt.Errorf("encoding response body: %w", err))
 			return
 		}
 	}
@@ -258,7 +258,7 @@ func (p *plan) writeCookies(w http.ResponseWriter, r *http.Request, out reflect.
 			err = fmt.Errorf("invalid cookie %q in Set-Cookie: a space or a comma in the value is not a cookie-octet (RFC 6265 §4.1.1)", c.Name)
 		}
 		if err != nil {
-			WriteError(w, r, err)
+			writeError(w, r, err)
 			return false
 		}
 		lines[i] = c.String()

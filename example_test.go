@@ -99,19 +99,19 @@ func GetStats(ctx context.Context, in struct{}) (Stats, error) { return Stats{42
 
 func ResetStats(ctx context.Context, in struct{}) (struct{}, error) { return struct{}{}, nil }
 
-// A middleware answers in the API's error format with WriteError, and the
-// group declares the error it sends.
+// A middleware answers in the API's error format with API.WriteError, and
+// the group declares the error it sends.
 func ExampleGroup_Use() {
+	api := rally.New(rally.Config{Title: "Admin", Version: "1.0.0"})
 	readOnly := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != "GET" {
-				rally.WriteError(w, r, ErrReadOnly)
+				api.WriteError(w, r, ErrReadOnly)
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
-	api := rally.New(rally.Config{Title: "Admin", Version: "1.0.0"})
 	admin := api.Group().Use(readOnly).Errors(ErrReadOnly)
 	admin.Route("GET", "/admin/stats", GetStats)
 	admin.Route("DELETE", "/admin/stats", ResetStats)

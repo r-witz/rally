@@ -156,4 +156,4 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 | 11.3 | Every list in a request body needs `maxItems`, every map `maxProperties`. | P | `TestRegistrationPanics` | ✅ |
 | 11.4 | A struct type is used in requests or in responses, not both. | P | `TestOneDirectionPerType` | ✅ |
 | 11.5 | The operation ID is made from the method and the path (`getNotesById`); two routes that would get the same one panic, and the message says to rename a path. | P | `TestRegistrationPanics` | ✅ |
-| 11.6 | A handler error whose status the route does not declare with `Errors` is logged and sent as a 500. | P | `TestErrors` | ✅ |
+| 11.6 | A handler or middleware error whose status and code the route does not declare with `Errors` is logged and sent as a 500. | P | `TestErrors` | ✅ |

@@ -124,7 +124,7 @@ type CreatedNote struct {
 ```
 
 - **No body** is sent with 204, 205 and 304, nor when the output has no body fields.
-- **These mistakes** are logged and answered with a 500: an invalid `Set-Cookie` cookie; a response field with an `enum` whose value is outside the list; a handler error whose status the route does not declare (see [Errors](#errors)).
+- **These mistakes** are logged and answered with a 500: an invalid `Set-Cookie` cookie; a response field with an `enum` whose value is outside the list; a handler or middleware error whose status and code the route does not declare (see [Errors](#errors)).
 
 `enum` is the only rule checked on responses, so that generated clients can rely on the list (TypeScript unions, Dart enums). Any other rule, or a `default`, written in a response type panics at registration.
 
@@ -261,9 +261,9 @@ Where errors come from:
 
   notes.Route("GET", "/notes/{id}", getNote).Errors(ErrNoteNotFound)
   ```
-  The code is a camelCase constant: a string built at run time, such as `"db: " + err.Error()`, does not compile, so no internal text reaches clients. Wrapping the error with `%w` keeps it for `errors.Is` and your logs, and the client still gets `"code": "noteNotFound"`. Any other error, or one whose status the route does not declare, is logged with `slog` and answered with a generic 500: the document lists every status a client can get.
-- **Middlewares** call `rally.WriteError(w, r, err)`, which behaves the same way. Declare their errors with `Errors` on the group or the route.
-- **Panics** are logged with their stack and answered with a 500.
+  The code is a camelCase constant: a string built at run time, such as `"db: " + err.Error()`, does not compile, so no internal text reaches clients. Wrapping the error with `%w` keeps it for `errors.Is` and your logs, and the client still gets `"code": "noteNotFound"`. Any other error, or one whose status and code the route does not declare, is logged with `slog` and answered with a generic 500: the document lists every status a client can get.
+- **Middlewares** call `api.WriteError(w, r, err)` instead of `next`, before anything is written. It checks the error against the declarations of the request's route, as for a handler: declare their errors with `Errors` on the group or the route. A middleware wrapping the API (`mw(api)`) is checked the same way; for a path with no route, or a handler of your own mux, the error is sent as is.
+- **Panics** in handlers are logged with their stack and answered with a 500. Rally does not recover panics in middlewares: put a recovering middleware around the API if you need one.
 - **Unknown routes** get a 404, or a 405 with `Allow`; `OPTIONS` on an existing path gets a 204 with `Allow`.
 
 The codes rally sends itself:
@@ -313,7 +313,7 @@ admin.Route("DELETE", "/admin/stats", resetStats).Use(rateLimit) // this route
 - **`Use` and `Errors`** on a group come before its first route, so that every route gets them.
 - **Middlewares wrap routes only**: the 404, 405 and `OPTIONS` answers and the document are not wrapped. For a middleware that sees every request, wrap the API itself: `http.ListenAndServe(addr, logging(api))`.
 
-A middleware passes values to handlers through the request context (`r.WithContext`), and reports errors in the API's format with `rally.WriteError`.
+A middleware passes values to handlers through the request context (`r.WithContext`), and reports errors in the API's format with `api.WriteError`.
 
 ## Recipes
 
@@ -337,7 +337,7 @@ mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 mux.Handle("/", api)
 ```
 
-Their handlers can call `rally.WriteError` to keep their errors in the same format.
+Their handlers can call `api.WriteError` to keep their errors in the same format; outside a route, it does not check them.
 
 ### Several APIs or a mount prefix
 
@@ -349,6 +349,8 @@ admin := rally.New(rally.Config{Title: "Admin API", Version: "1.0.0", Servers: [
 mux := http.NewServeMux()
 mux.Handle("/admin/", http.StripPrefix("/admin", admin)) // the document is at /admin/openapi.json, the reference at /admin/docs
 ```
+
+A middleware that calls `api.WriteError` goes inside the prefix, `http.StripPrefix("/admin", mw(admin))`: outside it, the path has no route, so its errors are sent without the check.
 
 ### Query strings in middlewares
 

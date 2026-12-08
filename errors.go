@@ -50,7 +50,7 @@ func (p *problem) Error() string { return strconv.Itoa(p.Status) + " " + p.Code 
 
 type errorCode string
 
-// Error returns an error that handlers and middlewares (see WriteError) send
+// Error returns an error that handlers and middlewares (see API.WriteError) send
 // as an RFC 9457 problem with the status and the code, a camelCase constant
 // that clients can switch on: declare the error once,
 // var ErrNoteNotFound = rally.Error(404, "noteNotFound"), list it in the
@@ -81,18 +81,29 @@ func newProblem(status int, code string) *problem {
 }
 
 func asProblem(err error) *problem {
-	var p *problem
-	if errors.As(err, &p) {
-		return p
-	}
-	return nil
+	p, _ := errors.AsType[*problem](err)
+	return p
 }
 
 // WriteError writes err as an error response, as when a handler returns it:
-// an error made by Error is sent with its status, any other error is logged
-// and sent as a 500. Middlewares use it so that clients get every error in
-// the same format.
-func WriteError(w http.ResponseWriter, r *http.Request, err error) {
+// an error made by Error and declared on the request's route is sent with its
+// status, any other error is logged and sent as a 500. The route is looked
+// up on a, by the request's method and path: outside a route of a (a handler
+// of your own mux, a path with no route, or a path that still has a mount
+// prefix), the error is sent without that check. Middlewares use it so that
+// clients get every error in the same format: it answers the request, in
+// place of calling next, and must not be called once the response has
+// started. Rally does not recover panics in middlewares.
+func (a *API) WriteError(w http.ResponseWriter, r *http.Request, err error) {
+	h, _ := a.core.mux.Handler(r)
+	if e, ok := h.(*entry); ok {
+		e.plan.writeHandlerError(w, r, err)
+		return
+	}
+	writeError(w, r, err)
+}
+
+func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	p := asProblem(err)
 	if p == nil {
 		slog.Default().ErrorContext(r.Context(), "unhandled error", "method", r.Method, "path", r.URL.Path, "error", err)

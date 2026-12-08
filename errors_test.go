@@ -25,13 +25,16 @@ func TestErrors(t *testing.T) {
 	logs := captureLogs(t)
 	api := newAPI()
 	errMissing := Error(401, "missingToken")
+	errMaintenance := Error(503, "maintenance")
 	auth := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Header.Get("Authorization") {
 			case "":
-				WriteError(w, r, fmt.Errorf("auth: %w", errMissing))
+				api.WriteError(w, r, fmt.Errorf("auth: %w", errMissing))
 			case "broken":
-				WriteError(w, r, errors.New("token store down"))
+				api.WriteError(w, r, errors.New("token store down"))
+			case "expired":
+				api.WriteError(w, r, Error(401, "expiredToken"))
 			default:
 				next.ServeHTTP(w, r)
 			}
@@ -43,21 +46,44 @@ func TestErrors(t *testing.T) {
 	secured.Route(http.MethodGet, "/internal", returns(struct{}{}, errors.New("db password is hunter2")))
 	secured.Route(http.MethodGet, "/undeclared", returns(struct{}{}, errNotFound))
 	secured.Route(http.MethodGet, "/rally", returns(struct{}{}, Error(400, "bad")))
+	secured.Route(http.MethodGet, "/validation", returns(struct{}{}, Error(400, "validationFailed")))
+	secured.Route(http.MethodGet, "/other", returns(struct{}{}, Error(404, "otherThing"))).Errors(errNotFound)
+	secured.Route(http.MethodGet, "/maintenance", noop).Errors(errMaintenance)
+	gate := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Gate") == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			api.WriteError(w, r, errMaintenance)
+		})
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", gate(api))
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { api.WriteError(w, r, errMaintenance) })
+	const maintenance = `{"title":"Service Unavailable","status":503,"code":"maintenance"}`
 	for _, c := range []struct {
-		target, token string
-		status        int
-		body, logged  string
+		target, token, gate string
+		status              int
+		body, logged        string
 	}{
-		{"/missing", "", 401, `{"title":"Unauthorized","status":401,"code":"missingToken"}`, ""},
-		{"/missing", "broken", 500, internalError, "token store down"},
-		{"/missing", "ok", 404, `{"title":"Not Found","status":404,"code":"noSuchThing"}`, ""},
-		{"/plain", "ok", 404, `{"title":"Not Found","status":404,"code":"noSuchThing"}`, ""},
-		{"/internal", "ok", 500, internalError, "hunter2"},
-		{"/undeclared", "ok", 500, internalError, "undeclared error"},
-		{"/rally", "ok", 400, `{"title":"Bad Request","status":400,"code":"bad"}`, ""},
+		{"/missing", "", "", 401, `{"title":"Unauthorized","status":401,"code":"missingToken"}`, ""},
+		{"/missing", "broken", "", 500, internalError, "token store down"},
+		{"/missing", "ok", "", 404, `{"title":"Not Found","status":404,"code":"noSuchThing"}`, ""},
+		{"/plain", "ok", "", 404, `{"title":"Not Found","status":404,"code":"noSuchThing"}`, ""},
+		{"/internal", "ok", "", 500, internalError, "hunter2"},
+		{"/undeclared", "ok", "", 500, internalError, "undeclared error"},
+		{"/missing", "expired", "", 500, internalError, "undeclared error"},
+		{"/rally", "ok", "", 500, internalError, "undeclared error"},
+		{"/validation", "ok", "", 400, `{"title":"Bad Request","status":400,"code":"validationFailed"}`, ""},
+		{"/other", "ok", "", 500, internalError, "undeclared error"},
+		{"/maintenance", "ok", "on", 503, maintenance, ""},
+		{"/missing", "ok", "on", 500, internalError, "undeclared error"},
+		{"/nowhere", "ok", "on", 503, maintenance, ""},
+		{"/healthz", "ok", "", 503, maintenance, ""},
 	} {
 		logs.Reset()
-		w := do(api, http.MethodGet, c.target, "", "Authorization", c.token)
+		w := do(mux, http.MethodGet, c.target, "", "Authorization", c.token, "X-Gate", c.gate)
 		if w.Code != c.status || w.Body.String() != c.body || w.Header().Get("Content-Type") != "application/problem+json" {
 			t.Errorf("%s with token %q: %d %v %s", c.target, c.token, w.Code, w.Header(), w.Body.String())
 		}

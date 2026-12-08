@@ -119,12 +119,15 @@ type Route struct {
 	doc                     *opDoc
 	success                 *response
 	op                      http.Handler
+	group                   *Group
 	middlewares             []func(http.Handler) http.Handler
 	entry                   *entry
-	codes                   map[int][]string
 }
 
-type entry struct{ h http.Handler }
+type entry struct {
+	h    http.Handler
+	plan *plan
+}
 
 func (e *entry) ServeHTTP(w http.ResponseWriter, r *http.Request) { e.h.ServeHTTP(w, r) }
 
@@ -136,17 +139,26 @@ func (r *Route) Use(middlewares ...func(http.Handler) http.Handler) *Route {
 	defer registration.Unlock()
 	checkMiddlewares(r.route+": Use", middlewares)
 	r.middlewares = append(r.middlewares, middlewares...)
-	h := r.op
-	for i := len(r.middlewares) - 1; i >= 0; i-- {
-		h = r.middlewares[i](h)
-	}
-	r.entry.h = h
+	r.wrap()
 	return r
 }
 
+func (r *Route) wrap() {
+	h := r.op
+	for _, m := range slices.Backward(r.middlewares) {
+		h = m(h)
+	}
+	for g := r.group; g != nil; g = g.parent {
+		for _, m := range slices.Backward(g.middlewares) {
+			h = m(h)
+		}
+	}
+	r.entry.h = h
+}
+
 // Errors declares the errors the route's handler and middlewares return.
-// A handler returning an error whose status is not declared, nor sent by
-// rally itself, is a bug: the client gets a 500 and the error is logged.
+// An error whose status and code are not declared, nor sent by rally itself,
+// is a bug: the client gets a 500 and the error is logged.
 func (r *Route) Errors(errs ...error) *Route {
 	registration.Lock()
 	defer registration.Unlock()
@@ -189,11 +201,11 @@ type plan struct {
 	bodyDec decFunc
 	maxBody int64
 
-	status      int
-	errStatuses []int
-	headers     []headerWriter
-	setCookie   []int
-	outEnc      encFunc
+	status    int
+	codes     map[int][]string
+	headers   []headerWriter
+	setCookie []int
+	outEnc    encFunc
 }
 
 var methods = []string{
@@ -220,16 +232,12 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 		panic(fmt.Errorf("rally: %s: its operation ID %q, made from the method and the path, is already the one of %s: rename one of the paths", route, id, prev))
 	}
 
-	p := &plan{maxBody: c.config.MaxBody}
+	p := &plan{maxBody: c.config.MaxBody, codes: map[int][]string{}}
 	doc := &opDoc{OperationID: id, Responses: map[string]*response{}}
-	r := &Route{core: c, route: route, method: method, path: path, id: id, plan: p, doc: doc, entry: &entry{}, codes: map[int][]string{}}
-	var h http.Handler = r.entry
+	r := &Route{core: c, route: route, method: method, path: path, id: id, plan: p, doc: doc, group: g, entry: &entry{plan: p}}
 	var declared []*problem
 	for x := g; x != nil; x = x.parent {
 		x.routes = true
-		for _, m := range slices.Backward(x.middlewares) {
-			h = m(h)
-		}
 		declared = append(slices.Clip(x.errors), declared...)
 	}
 
@@ -259,7 +267,9 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	if other, ok := c.templates[template]; ok && other != docPath {
 		panic(fmt.Errorf("rally: %s: OpenAPI cannot tell %s and %s apart, which differ only by parameter names: use the same names", route, docPath, other))
 	}
-	c.mux.Handle(route, h)
+	r.op = newOp(p)
+	r.wrap()
+	c.mux.Handle(route, r.entry)
 	c.templates[template] = docPath
 	if c.doc.Paths[docPath] == nil {
 		c.doc.Paths[docPath] = pathItem{}
@@ -267,21 +277,17 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	c.doc.Paths[docPath][strings.ToLower(method)] = doc
 	maps.Copy(c.registry.uses, c.registry.claims)
 	c.operationIDs[id] = route
-	r.op = newOp(p)
-	r.entry.h = r.op
 	return r
 }
 
 func (r *Route) addErrors(ps []*problem) {
 	for _, p := range ps {
-		if !slices.Contains(r.codes[p.Status], p.Code) {
-			r.codes[p.Status] = append(r.codes[p.Status], p.Code)
-		}
-		if !slices.Contains(r.plan.errStatuses, p.Status) {
-			r.plan.errStatuses = append(r.plan.errStatuses, p.Status)
+		codes := r.plan.codes
+		if !slices.Contains(codes[p.Status], p.Code) {
+			codes[p.Status] = append(codes[p.Status], p.Code)
 		}
 		r.doc.Responses[strconv.Itoa(p.Status)] = &response{
-			Description: http.StatusText(p.Status) + ": " + strings.Join(r.codes[p.Status], ", "),
+			Description: http.StatusText(p.Status) + ": " + strings.Join(codes[p.Status], ", "),
 			Content:     map[string]*mediaType{"application/problem+json": {Schema: r.core.registry.structRef(problemType, "")}},
 		}
 	}
