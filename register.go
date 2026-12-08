@@ -11,60 +11,36 @@ import (
 	"strings"
 )
 
-// Group is a set of routes sharing middlewares and declared errors. A route
-// gets those of its group and of the groups around it, outermost first.
-// Every route is added on a group, made by API.Group or Group.Group, so a
-// function that adds routes takes a *Group:
+// Group is a set of routes sharing declared errors. A route gets those of
+// its group and of the groups around it, outermost first. Every route is added on a group,
+// made by API.Group or Group.Group, so a function that adds routes takes a
+// *Group:
 //
 //	func addNotes(g *rally.Group) {
 //		g.Route("GET", "/notes/{id}", getNote)
 //	}
 //
-//	addNotes(api.Group().Use(auth))
+//	addNotes(api.Group().Errors(ErrNoteNotFound))
 type Group struct {
-	core        *core
-	parent      *Group
-	middlewares []func(http.Handler) http.Handler
-	errors      []*problem
-	routes      bool
+	core   *core
+	parent *Group
+	errors []*problem
+	routes bool
 }
 
 // Group returns a group inside this one.
 func (g *Group) Group() *Group { return &Group{core: g.core, parent: g} }
 
-// Use adds middlewares to every route of the group, outermost first. It must
-// be called before the group's first route. Middlewares wrap routes only: the
-// 404, 405 and OPTIONS answers and the document are not wrapped. For a
-// middleware that sees every request, wrap the API: mw(api).
-func (g *Group) Use(middlewares ...func(http.Handler) http.Handler) *Group {
-	registration.Lock()
-	defer registration.Unlock()
-	g.configure("Use")
-	checkMiddlewares("Use", middlewares)
-	g.middlewares = append(g.middlewares, middlewares...)
-	return g
-}
-
-// Errors declares errors that every route of the group can return, e.g.
-// from a middleware. It must be called before the group's first route.
+// Errors declares errors that every route of the group can return. It must
+// be called before the group's first route.
 func (g *Group) Errors(errs ...error) *Group {
 	registration.Lock()
 	defer registration.Unlock()
-	g.configure("Errors")
+	if g.routes {
+		panic("rally: call Errors before adding routes")
+	}
 	g.errors = append(g.errors, declare("Errors", errs)...)
 	return g
-}
-
-func (g *Group) configure(method string) {
-	if g.routes {
-		panic(fmt.Errorf("rally: call %s before adding routes", method))
-	}
-}
-
-func checkMiddlewares(where string, middlewares []func(http.Handler) http.Handler) {
-	if slices.ContainsFunc(middlewares, func(m func(http.Handler) http.Handler) bool { return m == nil }) {
-		panic(fmt.Errorf("rally: %s got a nil middleware", where))
-	}
 }
 
 func declare(where string, errs []error) []*problem {
@@ -118,33 +94,11 @@ type Route struct {
 	plan                    *plan
 	doc                     *opDoc
 	success                 *response
-	op                      http.Handler
-	middlewares             []func(http.Handler) http.Handler
-	entry                   *entry
 	codes                   map[int][]string
 }
 
-type entry struct{ h http.Handler }
-
-func (e *entry) ServeHTTP(w http.ResponseWriter, r *http.Request) { e.h.ServeHTTP(w, r) }
-
-// Use adds middlewares to the route, inside those of its groups, outermost
-// first. Like Errors and Status, it must be called before the API serves
-// requests.
-func (r *Route) Use(middlewares ...func(http.Handler) http.Handler) *Route {
-	registration.Lock()
-	defer registration.Unlock()
-	checkMiddlewares(r.route+": Use", middlewares)
-	r.middlewares = append(r.middlewares, middlewares...)
-	h := r.op
-	for i := len(r.middlewares) - 1; i >= 0; i-- {
-		h = r.middlewares[i](h)
-	}
-	r.entry.h = h
-	return r
-}
-
-// Errors declares the errors the route's handler and middlewares return.
+// Errors declares the errors the route's handler returns. Like Status, it
+// must be called before the API serves requests.
 // A handler returning an error whose status is not declared, nor sent by
 // rally itself, is a bug: the client gets a 500 and the error is logged.
 func (r *Route) Errors(errs ...error) *Route {
@@ -222,14 +176,10 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 
 	p := &plan{maxBody: c.config.MaxBody}
 	doc := &opDoc{OperationID: id, Responses: map[string]*response{}}
-	r := &Route{core: c, route: route, method: method, path: path, id: id, plan: p, doc: doc, entry: &entry{}, codes: map[int][]string{}}
-	var h http.Handler = r.entry
+	r := &Route{core: c, route: route, method: method, path: path, id: id, plan: p, doc: doc, codes: map[int][]string{}}
 	var declared []*problem
 	for x := g; x != nil; x = x.parent {
 		x.routes = true
-		for _, m := range slices.Backward(x.middlewares) {
-			h = m(h)
-		}
 		declared = append(slices.Clip(x.errors), declared...)
 	}
 
@@ -259,7 +209,7 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	if other, ok := c.templates[template]; ok && other != docPath {
 		panic(fmt.Errorf("rally: %s: OpenAPI cannot tell %s and %s apart, which differ only by parameter names: use the same names", route, docPath, other))
 	}
-	c.mux.Handle(route, h)
+	c.mux.Handle(route, newOp(p))
 	c.templates[template] = docPath
 	if c.doc.Paths[docPath] == nil {
 		c.doc.Paths[docPath] = pathItem{}
@@ -267,8 +217,6 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	c.doc.Paths[docPath][strings.ToLower(method)] = doc
 	maps.Copy(c.registry.uses, c.registry.claims)
 	c.operationIDs[id] = route
-	r.op = newOp(p)
-	r.entry.h = r.op
 	return r
 }
 

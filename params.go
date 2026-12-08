@@ -68,7 +68,7 @@ func newParamBinder(r *Route, f reflect.StructField, index []int) (paramBinder, 
 	if in == inHeader {
 		b.key = checkHeaderName(name, where)
 		if field, ok := movedHeaders[b.key]; ok {
-			panic(fmt.Errorf("rally: %s: net/http moves %s out of the request headers, read Request.%s in a middleware", where, b.key, field))
+			panic(fmt.Errorf("rally: %s: net/http moves %s out of the request headers into Request.%s, which rally does not read", where, b.key, field))
 		}
 		if b.key == "Cookie" {
 			panic(fmt.Errorf("rally: %s: read each cookie with a cookie parameter, cookie:\"name\"", where))
