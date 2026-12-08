@@ -87,9 +87,9 @@ Coverage of the root package is 100 % for `go test .` and `tests/spec` together 
 
 The encoder is compared byte-for-byte with `encoding/json` (nil slices and maps aside), including 20,000 random floats and strings. Pattern tests compare with results from Node (`new RegExp(p, "u")`) and with `regexp` where the dialects agree.
 
-Registration panics are covered by `TestRegistrationPanics`, at least one row per message: a new rule adds a row there. `TestTags` covers tag values and `TestOneDirectionPerType` types shared by requests and responses.
+Registration panics are covered by `TestRegistrationPanics`: a new rule adds a row there. `TestTags` covers tag values and `TestOneDirectionPerType` types shared by requests and responses.
 
-Tests are kept when they catch a bug no other test catches. This is measured by mutation: each mutant changes one operator, constant, condition or statement of the library, and the tests that fail are recorded. On 2026-12-08, 89.4 % of the root package's mutants were caught by the root tests and `tests/spec` together (86.5 % by the root tests alone); on 2026-11-25, 87.9 % of `internal/pattern`'s. Tests and panic rows that caught nothing alone were removed, keeping one row per panic message, since mutants do not change strings, and the tests checking a property mutation cannot produce (no echo of rejected values, memory safety under GC, documentation not served without `Docs`).
+Tests are kept when they catch a bug no other test catches. This is measured by mutation: each mutant changes one operator, constant, condition or statement of the library, and the tests that fail are recorded. On 2026-12-08, 89.4 % of the root package's mutants were caught by the root tests and `tests/spec` together (86.5 % by the root tests alone); on 2026-11-25, 87.9 % of `internal/pattern`'s. Tests and panic rows that caught nothing alone were removed, except those checking what a mutant cannot change: a message text, an entry of a table such as the methods or the headers read elsewhere, one side of a condition another row does not reach, and properties such as no echo of rejected values, memory safety under GC, or documentation not served without `Docs`.
 
 ## Conventions
 
