@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -58,32 +57,17 @@ func TestConfig(t *testing.T) {
 	}
 }
 
-func TestGroupsAndMiddlewares(t *testing.T) {
-	var trace []string
-	mw := func(name string) func(http.Handler) http.Handler {
-		return func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				trace = append(trace, name)
-				next.ServeHTTP(w, r)
-			})
-		}
-	}
+func TestGroups(t *testing.T) {
 	api := newAPI()
-	outer := api.Group().Use(mw("outer")).Errors(Error(429, "slowDown"))
-	inner := outer.Group().Use(mw("group")).Errors(Error(403, "forbidden")).Group().Use(mw("inner"))
-	inner.Route(http.MethodGet, "/v1/ping", returns(message{"pong"}, nil)).Use(mw("route1")).Use(mw("route2"))
+	outer := api.Group().Errors(Error(429, "slowDown"))
+	outer.Group().Errors(Error(403, "forbidden")).Group().Route(http.MethodGet, "/v1/ping", returns(message{"pong"}, nil))
 	outer.Route(http.MethodGet, "/outside", noop)
-	w := do(api, http.MethodGet, "/v1/ping", "")
-	if w.Body.String() != `{"msg":"pong"}` || !reflect.DeepEqual(trace, []string{"outer", "group", "inner", "route1", "route2"}) {
-		t.Errorf("%s %v", w.Body.String(), trace)
-	}
-	trace = nil
-	if w := do(api, http.MethodGet, "/outside", ""); w.Code != http.StatusNoContent || !reflect.DeepEqual(trace, []string{"outer"}) {
-		t.Errorf("outside: %d %v", w.Code, trace)
+	if w := do(api, http.MethodGet, "/v1/ping", ""); w.Body.String() != `{"msg":"pong"}` {
+		t.Errorf("%d %s", w.Code, w.Body.String())
 	}
 	op := docOf(api).Paths["/v1/ping"]["get"]
 	if op.Responses["403"] == nil || op.Responses["429"] == nil {
-		t.Errorf("group errors or tags not documented: %+v", op)
+		t.Errorf("group errors not documented: %+v", op)
 	}
 	if outside := docOf(api).Paths["/outside"]["get"]; outside.Responses["403"] != nil || outside.Responses["429"] == nil {
 		t.Errorf("errors of a sibling group documented: %+v", outside.Responses)

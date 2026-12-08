@@ -25,44 +25,32 @@ func TestErrors(t *testing.T) {
 	logs := captureLogs(t)
 	api := newAPI()
 	errMissing := Error(401, "missingToken")
-	auth := func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.Header.Get("Authorization") {
-			case "":
-				WriteError(w, r, fmt.Errorf("auth: %w", errMissing))
-			case "broken":
-				WriteError(w, r, errors.New("token store down"))
-			default:
-				next.ServeHTTP(w, r)
-			}
-		})
-	}
-	secured := api.Group().Use(auth).Errors(errMissing)
+	secured := api.Group().Errors(errMissing)
+	secured.Route(http.MethodGet, "/auth", returns(struct{}{}, fmt.Errorf("auth: %w", errMissing)))
 	secured.Route(http.MethodGet, "/missing", returns(struct{}{}, fmt.Errorf("thing 3: db password is hunter2: %w", errNotFound))).Errors(errNotFound)
 	secured.Route(http.MethodGet, "/plain", returns(struct{}{}, errNotFound)).Errors(errNotFound)
 	secured.Route(http.MethodGet, "/internal", returns(struct{}{}, errors.New("db password is hunter2")))
 	secured.Route(http.MethodGet, "/undeclared", returns(struct{}{}, errNotFound))
 	secured.Route(http.MethodGet, "/rally", returns(struct{}{}, Error(400, "bad")))
 	for _, c := range []struct {
-		target, token string
-		status        int
-		body, logged  string
+		target       string
+		status       int
+		body, logged string
 	}{
-		{"/missing", "", 401, `{"title":"Unauthorized","status":401,"code":"missingToken"}`, ""},
-		{"/missing", "broken", 500, internalError, "token store down"},
-		{"/missing", "ok", 404, `{"title":"Not Found","status":404,"code":"noSuchThing"}`, ""},
-		{"/plain", "ok", 404, `{"title":"Not Found","status":404,"code":"noSuchThing"}`, ""},
-		{"/internal", "ok", 500, internalError, "hunter2"},
-		{"/undeclared", "ok", 500, internalError, "undeclared error"},
-		{"/rally", "ok", 400, `{"title":"Bad Request","status":400,"code":"bad"}`, ""},
+		{"/auth", 401, `{"title":"Unauthorized","status":401,"code":"missingToken"}`, ""},
+		{"/missing", 404, `{"title":"Not Found","status":404,"code":"noSuchThing"}`, ""},
+		{"/plain", 404, `{"title":"Not Found","status":404,"code":"noSuchThing"}`, ""},
+		{"/internal", 500, internalError, "hunter2"},
+		{"/undeclared", 500, internalError, "undeclared error"},
+		{"/rally", 400, `{"title":"Bad Request","status":400,"code":"bad"}`, ""},
 	} {
 		logs.Reset()
-		w := do(api, http.MethodGet, c.target, "", "Authorization", c.token)
+		w := do(api, http.MethodGet, c.target, "")
 		if w.Code != c.status || w.Body.String() != c.body || w.Header().Get("Content-Type") != "application/problem+json" {
-			t.Errorf("%s with token %q: %d %v %s", c.target, c.token, w.Code, w.Header(), w.Body.String())
+			t.Errorf("%s: %d %v %s", c.target, w.Code, w.Header(), w.Body.String())
 		}
 		if (c.logged == "") != (logs.Len() == 0) || !strings.Contains(logs.String(), c.logged) {
-			t.Errorf("%s with token %q: logs %q, want the cause %q and only for a 500", c.target, c.token, logs.String(), c.logged)
+			t.Errorf("%s: logs %q, want the cause %q and only for a 500", c.target, logs.String(), c.logged)
 		}
 	}
 }

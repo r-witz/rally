@@ -86,7 +86,7 @@ func New(config Config) *API {
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.core.mux.ServeHTTP(w, r) }
 
 // Group returns a group, on which routes are added. The routes of a group
-// share its middlewares and errors.
+// share its errors.
 func (a *API) Group() *Group { return &Group{core: a.core} }
 
 // OpenAPI returns the OpenAPI document as JSON, e.g. to write it to a file

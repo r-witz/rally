@@ -97,22 +97,12 @@ type Stats struct {
 
 func GetStats(ctx context.Context, in struct{}) (Stats, error) { return Stats{42}, nil }
 
-func ResetStats(ctx context.Context, in struct{}) (struct{}, error) { return struct{}{}, nil }
+func ResetStats(ctx context.Context, in struct{}) (struct{}, error) { return struct{}{}, ErrReadOnly }
 
-// A middleware answers in the API's error format with WriteError, and the
-// group declares the error it sends.
-func ExampleGroup_Use() {
-	readOnly := func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != "GET" {
-				rally.WriteError(w, r, ErrReadOnly)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
+// A group declares the errors that its routes return.
+func ExampleGroup_Errors() {
 	api := rally.New(rally.Config{Title: "Admin", Version: "1.0.0"})
-	admin := api.Group().Use(readOnly).Errors(ErrReadOnly)
+	admin := api.Group().Errors(ErrReadOnly)
 	admin.Route("GET", "/admin/stats", GetStats)
 	admin.Route("DELETE", "/admin/stats", ResetStats)
 
