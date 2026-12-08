@@ -160,17 +160,28 @@ func TestUnknownRoutes(t *testing.T) {
 }
 
 func TestDocumentError(t *testing.T) {
-	api := newAPI()
-	api.Group().Route(http.MethodGet, "/x", handle[struct {
-		C code `query:"c" default:"ok"`
-	}, struct{}])
-	docOf(api).Paths["/x"]["get"].Parameters[0].Schema.Default = code{"bad"}
-	defer func() {
-		if recover() == nil {
-			t.Error("OpenAPI: no panic for a document that cannot be encoded")
-		}
-	}()
-	api.OpenAPI()
+	type withDefault struct {
+		S string `json:"s" default:"x"`
+	}
+	for name, corrupt := range map[string]func(api *API){
+		"parameter": func(api *API) { docOf(api).Paths["/x"]["get"].Parameters[0].Schema.Default = code{"bad"} },
+		"property":  func(api *API) { api.core.registry.schemas["withDefault"].Properties[0].schema.Default = code{"bad"} },
+	} {
+		api := newAPI()
+		api.Group().Route(http.MethodGet, "/x", handle[struct {
+			C code `query:"c" default:"ok"`
+		}, struct{}])
+		routeBody[withDefault](api)
+		corrupt(api)
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: no panic for a document that cannot be encoded", name)
+				}
+			}()
+			api.OpenAPI()
+		}()
+	}
 }
 
 type complexInput struct {

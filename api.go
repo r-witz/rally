@@ -90,9 +90,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.core.mux.Ser
 func (a *API) Group() *Group { return &Group{core: a.core} }
 
 // OpenAPI returns the OpenAPI document as JSON, e.g. to write it to a file
-// and check it in CI. Registration checks every value the document holds,
-// so encoding it cannot fail; if it does, that is a bug in rally, and
-// OpenAPI panics.
+// and check it in CI. Registration checks every value the document holds:
+// OpenAPI panics only on a bug in rally, or on types nested thousands of
+// levels deep, past what encoding/json writes.
 func (a *API) OpenAPI() []byte { return a.core.openAPI() }
 
 func (c *core) openAPI() []byte {
