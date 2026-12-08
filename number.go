@@ -218,11 +218,14 @@ func powMod(x uint64, k int, m uint64) uint64 {
 }
 
 func (d decimal) integerStep() uint64 {
+	if len(d.digits)+d.exp > 20 {
+		return 0
+	}
 	p, _ := new(big.Int).SetString(d.digits, 10)
 	if d.exp >= 0 {
 		p.Mul(p, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(d.exp)), nil))
 	} else {
-		ten := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(-d.exp)), nil)
+		ten := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(min(-d.exp, 4*len(d.digits)))), nil)
 		p.Quo(p, new(big.Int).GCD(nil, nil, p, ten))
 	}
 	if !p.IsUint64() {

@@ -89,6 +89,15 @@ func TestRegistrationPanics(t *testing.T) {
 		{"multipleOf of 0", "expected a number greater than 0", routeBody[struct {
 			N int `json:"n" multipleOf:"0"`
 		}]},
+		{"multipleOf above the type", "the multipleOf tag 200 of", routeBody[struct {
+			N int8 `json:"n" multipleOf:"200"`
+		}]},
+		{"multipleOf with a huge exponent", "leaves only 0 in its type", routeInput[struct {
+			N uint64 `query:"n" multipleOf:"1e99999999999999999999"`
+		}]},
+		{"fractional multipleOf leaving only 0", "leaves only 0 in its type", routeBody[struct {
+			N int `json:"n" multipleOf:"0.123456789012345678901"`
+		}]},
 		{"no integer between exclusive bounds", "no value can pass them", routeBody[struct {
 			N int `json:"n" exclusiveMinimum:"1" exclusiveMaximum:"2"`
 		}]},
