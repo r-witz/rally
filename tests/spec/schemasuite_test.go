@@ -66,11 +66,7 @@ func TestJSONSchemaSuite(t *testing.T) {
 			t.Errorf("%s / %s: registration panicked: %s", c.file, c.desc, msg)
 			continue
 		}
-		raw, err := api.OpenAPI()
-		if err != nil {
-			t.Errorf("%s / %s: no document: %v", c.file, c.desc, err)
-			continue
-		}
+		raw := api.OpenAPI()
 		body, err := parseDocument(t, raw).schema("paths", path, "post", "requestBody", "content", "application/json", "schema")
 		if errors.Is(err, errNoNode) {
 			skipped["pattern without node, the reference engine"] += len(c.tests)

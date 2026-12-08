@@ -49,12 +49,11 @@ func TestConfig(t *testing.T) {
 			t.Errorf("body of %d bytes with the default limit: status %d, want %d", len(body), w.Code, want)
 		}
 	}
-	b, err := api.OpenAPI()
-	if err != nil || !strings.Contains(string(b), `"info":{"title":"Private","description":"About.","version":"1"},"servers":[{"url":"https://api.example.com/v1"}]`) {
-		t.Errorf("document: %v %s", err, b)
+	if b := api.OpenAPI(); !strings.Contains(string(b), `"info":{"title":"Private","description":"About.","version":"1"},"servers":[{"url":"https://api.example.com/v1"}]`) {
+		t.Errorf("document: %s", b)
 	}
 	api.Group().Route(http.MethodGet, "/later", noop)
-	if b, _ := api.OpenAPI(); !strings.Contains(string(b), "/later") {
+	if b := api.OpenAPI(); !strings.Contains(string(b), "/later") {
 		t.Error("a route registered after the document was rendered is missing from it")
 	}
 }
@@ -161,16 +160,27 @@ func TestUnknownRoutes(t *testing.T) {
 }
 
 func TestDocumentError(t *testing.T) {
-	api := newAPI()
-	api.Group().Route(http.MethodGet, "/x", handle[struct {
-		C code `query:"c" default:"ok"`
-	}, struct{}])
-	docOf(api).Paths["/x"]["get"].Parameters[0].Schema.Default = code{"bad"}
-	if _, err := api.OpenAPI(); err == nil {
-		t.Error("OpenAPI: no error")
+	type withDefault struct {
+		S string `json:"s" default:"x"`
 	}
-	if w := do(api, http.MethodGet, "/openapi.json", ""); w.Code != http.StatusInternalServerError {
-		t.Errorf("document: %d", w.Code)
+	for name, corrupt := range map[string]func(api *API){
+		"parameter": func(api *API) { docOf(api).Paths["/x"]["get"].Parameters[0].Schema.Default = code{"bad"} },
+		"property":  func(api *API) { api.core.registry.schemas["withDefault"].Properties[0].schema.Default = code{"bad"} },
+	} {
+		api := newAPI()
+		api.Group().Route(http.MethodGet, "/x", handle[struct {
+			C code `query:"c" default:"ok"`
+		}, struct{}])
+		routeBody[withDefault](api)
+		corrupt(api)
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: no panic for a document that cannot be encoded", name)
+				}
+			}()
+			api.OpenAPI()
+		}()
 	}
 }
 

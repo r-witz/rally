@@ -90,23 +90,24 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.core.mux.Ser
 func (a *API) Group() *Group { return &Group{core: a.core} }
 
 // OpenAPI returns the OpenAPI document as JSON, e.g. to write it to a file
-// and check it in CI.
-func (a *API) OpenAPI() ([]byte, error) { return a.core.openAPI() }
+// and check it in CI. Registration checks every value the document holds:
+// OpenAPI panics only on a bug in rally, or on types nested thousands of
+// levels deep, past what encoding/json writes.
+func (a *API) OpenAPI() []byte { return a.core.openAPI() }
 
-func (c *core) openAPI() ([]byte, error) {
+func (c *core) openAPI() []byte {
 	registration.Lock()
 	defer registration.Unlock()
-	return json.Marshal(c.doc)
+	b, err := json.Marshal(c.doc)
+	if err != nil {
+		panic(err)
+	}
+	return b
 }
 
 func (c *core) serveSpec(w http.ResponseWriter, r *http.Request) {
-	b, err := c.openAPI()
-	if err != nil {
-		WriteError(w, r, err)
-		return
-	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(b)
+	_, _ = w.Write(c.openAPI())
 }
 
 func (c *core) notFound(w http.ResponseWriter, r *http.Request) {
