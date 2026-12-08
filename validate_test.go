@@ -52,13 +52,12 @@ func TestIntegerExclusiveAndSteps(t *testing.T) {
 	type s struct {
 		A int64  `json:"a" exclusiveMinimum:"9223372036854775806"`
 		B int8   `json:"b" exclusiveMaximum:"1e9" exclusiveMinimum:"-1e9" multipleOf:"0.5"`
-		C uint64 `json:"c" exclusiveMinimum:"-3" exclusiveMaximum:"1e30" multipleOf:"1e20"`
 		D uint16 `json:"d" exclusiveMaximum:"10.5" multipleOf:"0.25"`
 		E int    `json:"e" multipleOf:"0.0000000000000000000000000000001234567890123456789"`
 	}
 	for in, want := range map[string][]string{
-		`{"a":9223372036854775807,"b":-128,"c":0,"d":10,"e":0}`: nil,
-		`{"a":9223372036854775806,"b":1,"c":1,"d":11,"e":1}`:    {"body/a: exclusiveMinimum 9223372036854775806", "body/c: multipleOf 1e20", "body/d: exclusiveMaximum 10.5", "body/e: multipleOf 0.0000000000000000000000000000001234567890123456789"},
+		`{"a":9223372036854775807,"b":-128,"d":10,"e":0}`: nil,
+		`{"a":9223372036854775806,"b":1,"d":11,"e":1}`:    {"body/a: exclusiveMinimum 9223372036854775806", "body/d: exclusiveMaximum 10.5", "body/e: multipleOf 0.0000000000000000000000000000001234567890123456789"},
 	} {
 		_, errs, err := ourDecode[s](t, in)
 		if err != nil || !slices.Equal(describe(errs), want) {

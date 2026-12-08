@@ -158,7 +158,7 @@ A field of struct type cannot be shared this way: give it a type per direction t
 | `default` | body fields, query, header and cookie parameters | Applies when the value is absent, so the value is optional. Lists are comma-separated: `default:"a,b"`, and `default:""` is an empty list. |
 | `enum:"a,b"` | strings, numbers, text types such as `netip.Addr` | Also checked on responses (see [Outputs](#outputs)). |
 | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` | numbers | Compared exactly, without float rounding. An integer must also fit its Go type. |
-| `multipleOf` | numbers | The tag value is greater than 0. The check is exact: `0.3` is a multiple of `0.1`. |
+| `multipleOf` | numbers | The tag value is greater than 0. The check is exact: `0.3` is a multiple of `0.1`. On an integer, a value that leaves only 0, such as `multipleOf:"200"` on an `int8`, panics. |
 | `minLength`, `maxLength` | strings | Counted in Unicode code points. |
 | `pattern` | strings | ECMAScript regular expression, not anchored unless it says `^` and `$`. Write backslashes twice: `pattern:"^\\d{4}$"`. |
 | `minItems`, `maxItems`, `uniqueItems:"true"` | lists | `maxItems` is mandatory in request bodies (see below). |

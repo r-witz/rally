@@ -239,6 +239,9 @@ func checkSatisfiable(where string, scalar reflect.Type, s, a *rules) {
 		if k == kindInt && newIntSetter[int64](scalar, s).empty || k == kindUint && newIntSetter[uint64](scalar, s).empty {
 			fail()
 		}
+		if top, _, _ := thi.magnitude(); k != kindFloat && s.multipleOf != nil && (s.multipleOf.dec.integerStep() == 0 || s.multipleOf.dec.integerStep() > top) {
+			panic(fmt.Errorf("rally: the multipleOf tag %s of %s leaves only 0 in its type", s.multipleOf.text, where))
+		}
 	}
 	for _, e := range s.enum.nums {
 		d := &decodeState{}
@@ -431,7 +434,7 @@ func (s *intSetter[T]) set(d *decodeState, num []byte, isInt bool, v reflect.Val
 	if n > s.exHi {
 		d.addErr("exclusiveMaximum", s.expExHi)
 	}
-	if s.hasStep && (s.step == 0 && mag != 0 || s.step != 0 && mag%s.step != 0) {
+	if s.hasStep && mag%s.step != 0 {
 		d.addErr("multipleOf", s.expStep)
 	}
 	if s.enum != nil && !slices.Contains(s.enum, n) {
