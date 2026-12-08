@@ -91,10 +91,7 @@ type protoQuery struct {
 // headers, content negotiation, methods and errors.
 func TestProtocol(t *testing.T) {
 	h := protoAPI()
-	raw, err := h.OpenAPI()
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := h.OpenAPI()
 	doc := parseDocument(t, raw)
 	var tree map[string]any
 	if err := decodeNumbers(raw, &tree); err != nil {

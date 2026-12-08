@@ -47,10 +47,7 @@ func TestResponsesMatchDocument(t *testing.T) {
 			return bodies[i], nil
 		})
 	}
-	raw, err := api.OpenAPI()
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := api.OpenAPI()
 	doc := parseDocument(t, raw)
 	for i := range bodies {
 		path := fmt.Sprintf("/r/%d", i)

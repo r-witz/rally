@@ -69,10 +69,7 @@ func TestRFC3339(t *testing.T) {
 	}
 	api := rally.New(rally.Config{Title: "T", Version: "1"})
 	api.Group().Route(http.MethodPost, "/t", func(_ context.Context, i in) (out, error) { return out(i), nil })
-	raw, err := api.OpenAPI()
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := api.OpenAPI()
 	schema, err := parseDocument(t, raw).schema("paths", "/t", "post", "requestBody", "content", "application/json", "schema")
 	if err != nil {
 		t.Fatal(err)
