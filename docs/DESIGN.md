@@ -32,9 +32,10 @@ How rally works, for contributors. The [README](../README.md) and the [guide](GU
 `Group.Route` takes the registration mutex and runs `register`, which:
 
 1. checks the method and the path, and makes the operation ID from them (`getNotesById`);
-2. walks the input struct (`compileInput`): fields with a parameter tag become `paramBinder`s, and the fields tagged `json` (`fieldsOf` skips the located ones, and panics on a field without a tag) get a decoder of the whole input, a request schema and a claim of their types as request types;
-3. walks the output struct (`compileOutput`): `header` fields become response headers, and the fields tagged `json` get an encoder and a response schema;
-4. documents every status the route can send, registers the route on the API's internal mux, and builds the middleware chain, the outermost group's first.
+2. builds the middleware chain, the outermost group's first;
+3. walks the input struct (`compileInput`): fields with a parameter tag become `paramBinder`s, and the fields tagged `json` (`fieldsOf` skips the located ones, and panics on a field without a tag) get a decoder of the whole input, a request schema and a claim of their types as request types;
+4. walks the output struct (`compileOutput`): `header` fields become response headers, and the fields tagged `json` get an encoder and a response schema;
+5. documents every status the route can send, and registers the route's `entry` on the API's internal mux.
 
 The mux holds the route's `entry`, which keeps the whole chain and the route's plan: `Route.Use` rebuilds the chain in it, and `API.WriteError` finds through it the errors the route declares. Tags are checked against the table for their place (`fieldTags`, `responseHeaderTags`, `paramTags`...), so a tag where it has no effect panics. `default` and `example` are rendered to JSON by one function (`jsonValue`) and checked against the rules of their field or parameter. Decoders, encoders and field lists are cached per type. A failed build is removed from the cache, so a recovered panic leaves no half-built entry.
 

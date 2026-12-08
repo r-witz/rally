@@ -48,6 +48,7 @@ func TestErrors(t *testing.T) {
 	secured.Route(http.MethodGet, "/rally", returns(struct{}{}, Error(400, "bad")))
 	secured.Route(http.MethodGet, "/validation", returns(struct{}{}, Error(400, "validationFailed")))
 	secured.Route(http.MethodGet, "/other", returns(struct{}{}, Error(404, "otherThing"))).Errors(errNotFound)
+	secured.Route(http.MethodGet, "/status", returns(struct{}{}, Error(409, "noSuchThing"))).Errors(errNotFound)
 	secured.Route(http.MethodGet, "/maintenance", noop).Errors(errMaintenance)
 	gate := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -76,6 +77,7 @@ func TestErrors(t *testing.T) {
 		{"/missing", "expired", "", 500, internalError, "undeclared error"},
 		{"/rally", "ok", "", 500, internalError, "undeclared error"},
 		{"/validation", "ok", "", 400, `{"title":"Bad Request","status":400,"code":"validationFailed"}`, ""},
+		{"/status", "ok", "", 500, internalError, "undeclared error"},
 		{"/other", "ok", "", 500, internalError, "undeclared error"},
 		{"/maintenance", "ok", "on", 503, maintenance, ""},
 		{"/missing", "ok", "on", 500, internalError, "undeclared error"},

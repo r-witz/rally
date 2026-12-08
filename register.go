@@ -132,8 +132,9 @@ type entry struct {
 func (e *entry) ServeHTTP(w http.ResponseWriter, r *http.Request) { e.h.ServeHTTP(w, r) }
 
 // Use adds middlewares to the route, inside those of its groups, outermost
-// first. Like Errors and Status, it must be called before the API serves
-// requests.
+// first. It rebuilds the route's chain, calling every middleware of its
+// groups and of the route again. Like Errors and Status, it must be called
+// before the API serves requests.
 func (r *Route) Use(middlewares ...func(http.Handler) http.Handler) *Route {
 	registration.Lock()
 	defer registration.Unlock()
@@ -234,12 +235,13 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 
 	p := &plan{maxBody: c.config.MaxBody, codes: map[int][]string{}}
 	doc := &opDoc{OperationID: id, Responses: map[string]*response{}}
-	r := &Route{core: c, route: route, method: method, path: path, id: id, plan: p, doc: doc, group: g, entry: &entry{plan: p}}
+	r := &Route{core: c, route: route, method: method, path: path, id: id, plan: p, doc: doc, group: g, op: newOp(p), entry: &entry{plan: p}}
 	var declared []*problem
 	for x := g; x != nil; x = x.parent {
 		x.routes = true
 		declared = append(slices.Clip(x.errors), declared...)
 	}
+	r.wrap()
 
 	c.registry.claims = map[reflect.Type]typeUse{}
 	r.compileInput(in)
@@ -267,8 +269,6 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	if other, ok := c.templates[template]; ok && other != docPath {
 		panic(fmt.Errorf("rally: %s: OpenAPI cannot tell %s and %s apart, which differ only by parameter names: use the same names", route, docPath, other))
 	}
-	r.op = newOp(p)
-	r.wrap()
 	c.mux.Handle(route, r.entry)
 	c.templates[template] = docPath
 	if c.doc.Paths[docPath] == nil {
