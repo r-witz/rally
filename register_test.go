@@ -160,6 +160,12 @@ func TestRegistrationPanics(t *testing.T) {
 		{"default on an object", "default is not supported", routeBody[struct {
 			S struct{ A int } `json:"s,omitempty" default:"{}"`
 		}]},
+		{"lookahead in a pattern", "(?: is the only supported group", routeBody[struct {
+			S string `json:"s" pattern:"^(?=.*[0-9]).+$"`
+		}]},
+		{"backreference in a pattern", "backreferences are not supported", routeBody[struct {
+			S string `json:"s" pattern:"^(a|b)\\1$"`
+		}]},
 		{"Unicode property that is not a category or a script", "unsupported Unicode property Emoji", routeBody[struct {
 			S string `json:"s" pattern:"^\\p{Emoji}$"`
 		}]},
@@ -177,6 +183,10 @@ func TestRegistrationPanics(t *testing.T) {
 		}]},
 		{"parameter not in the path", "is not in the path", routeInput[struct {
 			ID string `path:"id"`
+		}]},
+		{"parameter declared twice", `query parameter "q" of GET /x is declared twice`, routeInput[struct {
+			A string `query:"q"`
+			B string `query:"q"`
 		}]},
 		{"header declared twice", `header parameter "X-Token" of GET /x is declared twice`, routeInput[struct {
 			A string `header:"x-token"`
@@ -200,6 +210,9 @@ func TestRegistrationPanics(t *testing.T) {
 		}},
 		{"method outside the list", `PURGE /x: unsupported method "PURGE": use one of GET, HEAD, POST, PUT, PATCH, DELETE, QUERY, OPTIONS`, func(api *API) {
 			api.Group().Route("PURGE", "/x", noop)
+		}},
+		{"lower-case method", `unsupported method "get"`, func(api *API) {
+			api.Group().Route("get", "/x", noop)
 		}},
 		{"input that is not a struct", "the handler's input and output must be structs", func(api *API) {
 			api.Group().Route(http.MethodGet, "/x", handle[*int, struct{}])
@@ -235,6 +248,9 @@ func TestRegistrationPanics(t *testing.T) {
 		}]},
 		{"untagged input field", "needs a tag that says where it goes", routeBody[struct{ N int }]},
 		{"untagged output field", "needs a tag that says where it goes", routeOutput[struct{ N int }]},
+		{"json tag without a name", "needs a tag that says where it goes", routeBody[struct {
+			N int `json:",omitempty"`
+		}]},
 		{"untagged nested field", "needs a tag that says where it goes", routeBody[struct {
 			P struct{ N int } `json:"p"`
 		}]},
@@ -245,6 +261,7 @@ func TestRegistrationPanics(t *testing.T) {
 			api.Group().Route(http.MethodGet, "/x/{id}", noop)
 		}},
 		{"Config without a Title", "Config needs a Title and a Version", func(*API) { New(Config{Version: "1"}) }},
+		{"Config without a Version", "Config needs a Title and a Version", func(*API) { New(Config{Title: "T"}) }},
 		{"negative MaxBody", "Config.MaxBody must be positive", func(*API) { New(Config{Title: "T", Version: "1", MaxBody: -1}) }},
 		{"rule on a response header", "the pattern tag has no effect on", routeOutput[struct {
 			ETag string `header:"ETag" pattern:"^a"`
@@ -275,6 +292,9 @@ func TestRegistrationPanics(t *testing.T) {
 		}},
 		{"error code in PascalCase", `Error code "NoteNotFound" is not camelCase`, func(api *API) {
 			api.Group().Errors(Error(404, "NoteNotFound"))
+		}},
+		{"empty error code", `Error code "" is not camelCase`, func(api *API) {
+			api.Group().Errors(Error(404, ""))
 		}},
 		{"error status outside 400-599", "Error needs a status between 400 and 599", func(api *API) {
 			api.Group().Route(http.MethodGet, "/x", noop).Errors(Error(201, "created"))
@@ -316,6 +336,9 @@ func TestRegistrationPanics(t *testing.T) {
 		{"minimum above the type", "contradict each other or its type", routeInput[struct {
 			N int8 `query:"n" minimum:"200"`
 		}]},
+		{"minLength above maxLength", "contradict each other", routeBody[struct {
+			S string `json:"s" minLength:"5" maxLength:"2"`
+		}]},
 		{"minItems above maxItems", "contradict each other", routeBody[struct {
 			L []int `json:"l" minItems:"3" maxItems:"2"`
 		}]},
@@ -331,6 +354,13 @@ func TestRegistrationPanics(t *testing.T) {
 		}]},
 		{"invalid header name", `"X Id" is not a valid header name`, routeInput[struct {
 			H string `header:"X Id"`
+		}]},
+		{"Host header", "read Request.Host", routeInput[struct {
+			H string `header:"host"`
+		}]},
+		{"response header declared twice", "is declared twice", routeOutput[struct {
+			A string `header:"ETag"`
+			B string `header:"etag"`
 		}]},
 		{"path ending with a slash", "matches every path below it", func(api *API) {
 			api.Group().Route(http.MethodGet, "/items/", noop)
@@ -352,6 +382,9 @@ func TestRegistrationPanics(t *testing.T) {
 		}]},
 		{"default of the wrong type", "invalid default", routeBody[struct {
 			N int `json:"n" default:"x"`
+		}]},
+		{"no unsigned integer between fractional bounds", "no value can pass them", routeBody[struct {
+			U uint8 `json:"u" minimum:"1.2" maximum:"1.8"`
 		}]},
 		{"response text type without MarshalText", "no MarshalText", routeOutput[struct {
 			Body unmarshalOnly `json:"body"`
@@ -386,6 +419,9 @@ func TestRegistrationPanics(t *testing.T) {
 		{"Transfer-Encoding header", "read Request.TransferEncoding", routeInput[struct {
 			H string `header:"Transfer-Encoding"`
 		}]},
+		{"default status 205 with a body", "a 205 response has no body", func(api *API) {
+			api.Group().Route(http.MethodPost, "/x", handle[struct{}, sBody]).Status(205)
+		}},
 		{"tag on an embedded struct", "the minimum tag has no effect on", routeInput[struct {
 			pagination `minimum:"5"`
 		}]},
