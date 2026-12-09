@@ -2,11 +2,13 @@ package rally
 
 import (
 	"encoding/json"
+	"fmt"
 	"html"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // Config configures an API and the top of its OpenAPI document.
@@ -48,6 +50,9 @@ type core struct {
 
 	operationIDs map[string]string
 	templates    map[string]string
+
+	served atomic.Bool
+	spec   []byte
 }
 
 var registration sync.Mutex
@@ -82,8 +87,30 @@ func New(config Config) *API {
 	return &API{core: c}
 }
 
-// ServeHTTP serves a request.
-func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.core.mux.ServeHTTP(w, r) }
+// ServeHTTP serves a request. The first request freezes the API: adding
+// routes, or calling Status, Errors, Doc or Deprecated, then panics.
+func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	c := a.core
+	if !c.served.Load() {
+		c.freeze()
+	}
+	c.mux.ServeHTTP(w, r)
+}
+
+func (c *core) freeze() {
+	registration.Lock()
+	defer registration.Unlock()
+	if !c.served.Load() {
+		c.spec = c.marshalDoc()
+		c.served.Store(true)
+	}
+}
+
+func (c *core) checkNotServed(what string) {
+	if c.served.Load() {
+		panic(fmt.Errorf("rally: %s: the API has already served a request: add routes and call Status, Errors, Doc and Deprecated before serving", what))
+	}
+}
 
 // Group returns a group, on which routes are added. The routes of a group
 // share its errors.
@@ -93,11 +120,18 @@ func (a *API) Group() *Group { return &Group{core: a.core} }
 // and check it in CI. Registration checks every value the document holds:
 // OpenAPI panics only on a bug in rally, or on types nested thousands of
 // levels deep, past what encoding/json writes.
-func (a *API) OpenAPI() []byte { return a.core.openAPI() }
+func (a *API) OpenAPI() []byte { return slices.Clone(a.core.openAPI()) }
 
 func (c *core) openAPI() []byte {
+	if c.served.Load() {
+		return c.spec
+	}
 	registration.Lock()
 	defer registration.Unlock()
+	return c.marshalDoc()
+}
+
+func (c *core) marshalDoc() []byte {
 	b, err := json.Marshal(c.doc)
 	if err != nil {
 		panic(err)

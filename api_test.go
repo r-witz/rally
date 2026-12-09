@@ -3,6 +3,7 @@ package rally
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -51,8 +52,10 @@ func TestConfig(t *testing.T) {
 	if b := api.OpenAPI(); !strings.Contains(string(b), `"info":{"title":"Private","description":"About.","version":"1"},"servers":[{"url":"https://api.example.com/v1"}]`) {
 		t.Errorf("document: %s", b)
 	}
-	api.Group().Route(http.MethodGet, "/later", noop)
-	if b := api.OpenAPI(); !strings.Contains(string(b), "/later") {
+	unserved := newAPI()
+	unserved.OpenAPI()
+	unserved.Group().Route(http.MethodGet, "/later", noop)
+	if b := unserved.OpenAPI(); !strings.Contains(string(b), "/later") {
 		t.Error("a route registered after the document was rendered is missing from it")
 	}
 }
@@ -212,3 +215,35 @@ type item struct {
 }
 
 func getItem(_ context.Context, in itemID) (item, error) { return item(in), nil }
+func TestOpenAPIReturnsACopy(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/a", returns(struct{}{}, nil))
+	do(api, http.MethodGet, "/a", "")
+	copy(api.OpenAPI(), "XXXX")
+	if b := api.OpenAPI(); !json.Valid(b) {
+		t.Errorf("document changed by a caller: %.20s", b)
+	}
+}
+
+func TestFrozenAfterServing(t *testing.T) {
+	api := newAPI()
+	route := api.Group().Route(http.MethodGet, "/a", returns(struct{}{}, nil))
+	do(api, http.MethodGet, "/a", "")
+	for name, f := range map[string]func(){
+		"Route":        func() { api.Group().Route(http.MethodGet, "/b", returns(struct{}{}, nil)) },
+		"Status":       func() { route.Status(http.StatusAccepted) },
+		"Errors":       func() { route.Errors(Error(http.StatusConflict, "taken")) },
+		"Doc":          func() { route.Doc("x") },
+		"Deprecated":   func() { route.Deprecated() },
+		"Group.Errors": func() { api.Group().Errors(Error(http.StatusConflict, "taken")) },
+	} {
+		func() {
+			defer func() {
+				if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "already served a request") {
+					t.Errorf("%s after serving: %v", name, r)
+				}
+			}()
+			f()
+		}()
+	}
+}

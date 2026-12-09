@@ -32,10 +32,12 @@ type Group struct {
 func (g *Group) Group() *Group { return &Group{core: g.core, parent: g} }
 
 // Errors declares errors that every route of the group can return. It must
-// be called before the group's first route.
+// be called before the group's first route, and before the API serves
+// requests.
 func (g *Group) Errors(errs ...error) *Group {
 	registration.Lock()
 	defer registration.Unlock()
+	g.core.checkNotServed("Errors")
 	if g.routes {
 		panic("rally: call Errors before adding routes")
 	}
@@ -76,7 +78,8 @@ func declare(where string, errs []error) []*problem {
 // that creates.
 //
 // Everything is analyzed here, once: misconfigurations panic at startup, and
-// requests only go through precompiled functions.
+// requests only go through precompiled functions. Routes are added before the
+// API serves its first request: Route panics afterwards.
 func (g *Group) Route[I, O any](method, path string, handler func(context.Context, I) (O, error)) *Route {
 	if handler == nil {
 		panic("rally: Route got a nil handler")
@@ -104,30 +107,37 @@ type Route struct {
 func (r *Route) Errors(errs ...error) *Route {
 	registration.Lock()
 	defer registration.Unlock()
+	r.core.checkNotServed(r.route)
 	r.addErrors(declare(r.route+": Errors", errs))
 	return r
 }
 
-// Doc describes the route in the document.
+// Doc describes the route in the document. Like Status, it must be called
+// before the API serves requests.
 func (r *Route) Doc(text string) *Route {
 	registration.Lock()
 	defer registration.Unlock()
+	r.core.checkNotServed(r.route)
 	r.doc.Description = text
 	return r
 }
 
-// Status sets the success status, between 200 and 399.
+// Status sets the success status, between 200 and 399. It panics once the
+// API has served a request, as Route, Errors, Doc and Deprecated do.
 func (r *Route) Status(code int) *Route {
 	registration.Lock()
 	defer registration.Unlock()
+	r.core.checkNotServed(r.route)
 	r.setStatus(code)
 	return r
 }
 
-// Deprecated marks the route as deprecated in the document.
+// Deprecated marks the route as deprecated in the document. Like Status, it
+// must be called before the API serves requests.
 func (r *Route) Deprecated() *Route {
 	registration.Lock()
 	defer registration.Unlock()
+	r.core.checkNotServed(r.route)
 	r.doc.Deprecated = true
 	return r
 }
@@ -159,6 +169,7 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	registration.Lock()
 	defer registration.Unlock()
 	route := method + " " + path
+	c.checkNotServed(route)
 	switch {
 	case !slices.Contains(methods, method):
 		panic(fmt.Errorf("rally: %s: unsupported method %q: use one of %s", route, method, strings.Join(methods, ", ")))

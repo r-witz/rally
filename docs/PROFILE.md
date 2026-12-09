@@ -116,6 +116,7 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 | 7.3 | `OPTIONS` on an existing path gets a 204 with `Allow`; CORS preflights are left to a middleware wrapping the API. | RFC 9110 §9.3.7 (servers need not implement OPTIONS; when they do, they SHOULD send Allow) | S | `TestProtocol`, `TestUnknownRoutes` | ✅ |
 | 7.4 | Only `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `QUERY` and `OPTIONS` are accepted; any other method panics, lower-case ones included (methods are case-sensitive). Each is documented under its own field of the path, `QUERY` under `query`. | RFC 9110 §9; RFC 5789 (PATCH); RFC 10008 (QUERY); OAS 3.2.1 Path Item Object (`query`) | P | `TestProtocol`, `TestRegistrationPanics` | ✅ |
 | 7.5 | A path ending with `/` panics at registration (no redirect, no subtree). | rally policy; Go 1.26 redirects with 307 | P | `TestRegistrationPanics` | ✅ |
+| 7.7 | The first request freezes the API: adding a route, or calling `Status`, `Errors`, `Doc` or `Deprecated`, then panics. | rally policy | P | `TestFrozenAfterServing` | ✅ |
 
 ## 8. Responses
 
