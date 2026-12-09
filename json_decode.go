@@ -63,6 +63,7 @@ func (d *decodeState) decode(dec decFunc, data []byte, v reflect.Value, in strin
 			case *jsonSyntaxError:
 				err = e
 			case tooManyErrors:
+				err = d.checkSyntax()
 			default:
 				panic(r)
 			}
@@ -70,6 +71,26 @@ func (d *decodeState) decode(dec decFunc, data []byte, v reflect.Value, in strin
 	}()
 	d.beginValue()
 	dec(d, v)
+	d.skipWS()
+	if d.pos < len(d.buf) {
+		d.syntaxErr("unexpected data after top-level value")
+	}
+	return nil
+}
+
+func (d *decodeState) checkSyntax() (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			e, ok := r.(*jsonSyntaxError)
+			if !ok {
+				panic(r)
+			}
+			err = e
+		}
+	}()
+	d.pos, d.depth = 0, 0
+	d.beginValue()
+	d.skipValue()
 	d.skipWS()
 	if d.pos < len(d.buf) {
 		d.syntaxErr("unexpected data after top-level value")
@@ -415,11 +436,14 @@ func (d *decodeState) skipItems() {
 }
 
 func (d *decodeState) addErr(code string, exp rawJSON) {
-	if len(d.errs) < maxErrors {
-		pointer := d.pointer()
-		d.pointerBytes += len(pointer)
-		d.errs = append(d.errs, errorDetail{Code: code, Expected: exp, In: d.in, Pointer: pointer, Parameter: d.param})
+	if len(d.errs) == maxErrors || d.pointerBytes > maxPointerBytes {
+		return
 	}
+	pointer := d.pointer()
+	if d.pointerBytes += len(pointer); d.pointerBytes > maxPointerBytes && len(d.errs) > 0 {
+		return
+	}
+	d.errs = append(d.errs, errorDetail{Code: code, Expected: exp, In: d.in, Pointer: pointer, Parameter: d.param})
 	if d.inJSON && (len(d.errs) == maxErrors || d.pointerBytes > maxPointerBytes) {
 		panic(tooManyErrors{})
 	}
@@ -706,6 +730,7 @@ func sliceDecoder(t reflect.Type, elem decFunc, r *rules) decFunc {
 		}
 		v.Set(empty)
 		n := 0
+		errs := len(d.errs)
 		if d.open(']') {
 			for {
 				if n == limit {
@@ -730,7 +755,7 @@ func sliceDecoder(t reflect.Type, elem decFunc, r *rules) decFunc {
 			v.SetLen(n)
 		}
 		if r != nil {
-			r.checkArray(d, v)
+			r.checkArray(d, v, len(d.errs) == errs)
 		}
 	}
 }

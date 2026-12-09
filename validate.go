@@ -414,9 +414,15 @@ func newIntSetter[T int64 | uint64](t reflect.Type, r *rules) *intSetter[T] {
 	}
 	if r.minimum != nil {
 		s.lo, s.expLo = bound(r.minimum, true, false), rawJSON(r.minimum.text)
+		if r.minimum.dec.cmp(tlo) > 0 {
+			s.expMin = s.expLo
+		}
 	}
 	if r.maximum != nil {
 		s.hi, s.expHi = bound(r.maximum, false, false), rawJSON(r.maximum.text)
+		if r.maximum.dec.cmp(thi) < 0 {
+			s.expMax = s.expHi
+		}
 	}
 	if r.exclusiveMinimum != nil {
 		s.exLo, s.expExLo = bound(r.exclusiveMinimum, true, true), rawJSON(r.exclusiveMinimum.text)
@@ -584,7 +590,7 @@ func uuidShape(b []byte) bool {
 }
 
 func (r *rules) checkString(d *decodeState, s string) {
-	lengthOK := true
+	tooLong := false
 	if r.minLength != nil || r.maxLength != nil {
 		n := len(s)
 		if r.maxLength != nil && n > *r.maxLength || r.minLength != nil && n < utf8.UTFMax**r.minLength {
@@ -592,14 +598,13 @@ func (r *rules) checkString(d *decodeState, s string) {
 		}
 		if r.minLength != nil && n < *r.minLength {
 			d.addErr("minLength", r.expMinLength)
-			lengthOK = false
 		}
 		if r.maxLength != nil && n > *r.maxLength {
 			d.addErr("maxLength", r.expMaxLength)
-			lengthOK = false
+			tooLong = true
 		}
 	}
-	if lengthOK && r.compiled != nil && !r.compiled.Match(s) {
+	if !tooLong && r.compiled != nil && !r.compiled.Match(s) {
 		d.addErr("pattern", r.expPattern)
 	}
 	if r.enum.strs != nil && !slices.Contains(r.enum.strs, s) {
@@ -613,12 +618,12 @@ func (r *rules) checkMap(d *decodeState, n int) {
 	}
 }
 
-func (r *rules) checkArray(d *decodeState, v reflect.Value) {
+func (r *rules) checkArray(d *decodeState, v reflect.Value, itemsValid bool) {
 	n := v.Len()
 	if r.minItems != nil && n < *r.minItems {
 		d.addErr("minItems", r.expMinItems)
 	}
-	if r.unique != nil && !r.unique(v) {
+	if itemsValid && r.unique != nil && !r.unique(v) {
 		d.addErr("uniqueItems", "")
 	}
 }
