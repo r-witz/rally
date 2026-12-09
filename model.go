@@ -3,6 +3,7 @@ package rally
 import (
 	"encoding"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -16,6 +17,7 @@ var (
 	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
 	jsonMarshalerType   = reflect.TypeFor[json.Marshaler]()
 	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
+	jsonNumberType      = reflect.TypeFor[json.Number]()
 )
 
 type kind uint8
@@ -34,6 +36,9 @@ const (
 )
 
 func kindOf(t reflect.Type) kind {
+	if t == jsonNumberType {
+		panic(errors.New("rally: json.Number is not supported: use an integer, a float64, or a string with a pattern"))
+	}
 	pt := reflect.PointerTo(t)
 	if t != timeType && (pt.Implements(jsonMarshalerType) || pt.Implements(jsonUnmarshalerType)) {
 		panic(fmt.Errorf("rally: %s has custom JSON methods (MarshalJSON, UnmarshalJSON), which are not supported: "+
@@ -146,33 +151,33 @@ func fieldsOf(root reflect.Type) []*field {
 	if fs, ok := fieldsCache[root]; ok {
 		return fs
 	}
-	type candidate struct {
-		f     *field
-		depth int
-	}
-	byName := map[string]candidate{}
-	var order []string
-	var walk func(t reflect.Type, base []int)
-	walk = func(t reflect.Type, base []int) {
+	var fs []*field
+	var params []reflect.StructField
+	paths := map[string]string{}
+	var walk func(t reflect.Type, base []int, prefix string)
+	walk = func(t reflect.Type, base []int, prefix string) {
 		for i := range t.NumField() {
 			sf := t.Field(i)
 			where := t.String() + "." + sf.Name
 			tag := sf.Tag.Get("json")
-			name, opts, _ := strings.Cut(tag, ",")
+			name, opts, comma := strings.Cut(tag, ",")
 			if sf.Anonymous && name == "" {
 				checkTags(where, sf.Tag, ignoredTags)
 				if sf.Type.Kind() == reflect.Pointer && sf.Type.Elem().Kind() == reflect.Struct {
 					panic(fmt.Errorf("rally: embedded pointer %s in %s is not supported, embed the struct by value", sf.Type, t))
 				}
 				if sf.Type.Kind() == reflect.Struct {
-					walk(sf.Type, append(slices.Clip(base), i))
+					walk(sf.Type, append(slices.Clip(base), i), prefix+sf.Name+".")
 					continue
 				}
 			}
 			if in, _ := paramLocation(sf); in != 0 && sf.Name != "_" {
 				sf.Index = append(slices.Clip(base), i)
-				located[root] = append(located[root], sf)
+				params = append(params, sf)
 				continue
+			}
+			if !sf.IsExported() && sf.Name != "_" && tag != "" && tag != "-" {
+				panic(fmt.Errorf("rally: %s is unexported, so its json tag has no effect: export it or remove the tag", where))
 			}
 			if sf.Name == "_" || tag == "-" || !sf.IsExported() {
 				checkTags(where, sf.Tag, ignoredTags)
@@ -182,26 +187,20 @@ func fieldsOf(root reflect.Type) []*field {
 				checkTags(where, sf.Tag, knownTags)
 				panic(fmt.Errorf("rally: %s needs a tag that says where it goes: json:\"name\" for a JSON property; path, query, header or cookie for a parameter of a handler's input; header for a header of its output", where))
 			}
+			if prev, ok := paths[name]; ok {
+				panic(fmt.Errorf("rally: JSON property %q is declared twice in %s (%s and %s): rename one or remove it", name, root, prev, prefix+sf.Name))
+			}
+			paths[name] = prefix + sf.Name
+			if comma && opts == "" && name != "-" {
+				panic(fmt.Errorf("rally: empty json option on %s: remove the extra comma", where))
+			}
 			f := newField(where, sf, name, opts)
 			f.index = append(slices.Clip(base), i)
-			depth := len(base)
-			switch prev, ok := byName[name]; {
-			case !ok:
-				byName[name] = candidate{f, depth}
-				order = append(order, name)
-			case depth < prev.depth:
-				byName[name] = candidate{f, depth}
-			case depth == prev.depth:
-				panic(fmt.Errorf("rally: duplicate JSON property %q in %s", name, t))
-			}
+			fs = append(fs, f)
 		}
 	}
-	walk(root, nil)
-	fs := make([]*field, len(order))
-	for i, name := range order {
-		fs[i] = byName[name].f
-	}
-	fieldsCache[root] = fs
+	walk(root, nil, "")
+	fieldsCache[root], located[root] = fs, params
 	return fs
 }
 
@@ -209,12 +208,19 @@ func newField(where string, sf reflect.StructField, name, jsonOpts string) *fiel
 	f := &field{name: name, goName: sf.Name, typ: sf.Type}
 	for opt := range strings.SplitSeq(jsonOpts, ",") {
 		switch opt {
+		case "":
+			if jsonOpts == "" {
+				continue
+			}
+			panic(fmt.Errorf("rally: empty json option on %s: remove the extra comma", where))
 		case "omitempty":
 			f.omitEmpty = true
 		case "omitzero":
 			f.omitZero = true
 		case "string":
 			panic(fmt.Errorf("rally: the json \",string\" option is not supported (%s)", where))
+		default:
+			panic(fmt.Errorf("rally: unknown json option %q on %s: use omitempty or omitzero", opt, where))
 		}
 	}
 	tag := sf.Tag
@@ -255,6 +261,11 @@ func jsonValue(where string, t reflect.Type, name, raw string) string {
 		}
 		k = kindOf(deref(t.Elem()))
 		items := splitCSV(raw)
+		for _, item := range items {
+			if item == "" || strings.TrimSpace(item) != item {
+				panic(fmt.Errorf("rally: list item %q of the %s of %s is empty or has spaces around it: write list values as a,b,c", item, name, where))
+			}
+		}
 		if k == kindString || k == kindText {
 			for i, item := range items {
 				items[i] = jsonQuote(item)
@@ -286,7 +297,7 @@ var (
 )
 
 func checkTags(where string, tag reflect.StructTag, allowed []string) {
-	for _, name := range tagNames(tag) {
+	for _, name := range tagNames(where, tag) {
 		if slices.Contains(knownTags, name) {
 			if !slices.Contains(allowed, name) {
 				panic(fmt.Errorf("rally: the %s tag has no effect on %s", name, where))
@@ -300,22 +311,21 @@ func checkTags(where string, tag reflect.StructTag, allowed []string) {
 	}
 }
 
-func tagNames(tag reflect.StructTag) []string {
+func tagNames(where string, tag reflect.StructTag) []string {
 	var names []string
-	for tag != "" {
-		i := 0
-		for i < len(tag) && tag[i] == ' ' {
-			i++
+	for {
+		tag = reflect.StructTag(strings.TrimLeft(string(tag), " "))
+		if tag == "" {
+			return names
 		}
-		tag = tag[i:]
-		i = 0
+		i := 0
 		for i < len(tag) && tag[i] > ' ' && tag[i] != ':' && tag[i] != '"' && tag[i] != 0x7f {
 			i++
 		}
 		if i == 0 || i+1 >= len(tag) || tag[i] != ':' || tag[i+1] != '"' {
-			break
+			panic(fmt.Errorf("rally: malformed struct tag on %s at %s: write key:\"value\" pairs separated by spaces", where, tag))
 		}
-		names = append(names, string(tag[:i]))
+		name := string(tag[:i])
 		tag = tag[i+1:]
 		i = 1
 		for i < len(tag) && tag[i] != '"' {
@@ -325,9 +335,12 @@ func tagNames(tag reflect.StructTag) []string {
 			i++
 		}
 		if i >= len(tag) {
-			break
+			panic(fmt.Errorf("rally: malformed struct tag on %s: the value of %s is not closed", where, name))
 		}
+		if slices.Contains(names, name) {
+			panic(fmt.Errorf("rally: the %s tag is written twice on %s", name, where))
+		}
+		names = append(names, name)
 		tag = tag[i+1:]
 	}
-	return names
 }

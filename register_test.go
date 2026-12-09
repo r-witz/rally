@@ -157,7 +157,6 @@ func TestRegistrationPanics(t *testing.T) {
 			A [2]int `json:"a"`
 		}]},
 		{"custom JSON", "custom JSON methods", routeBody[struct {
-			J json.Number     `json:"j"`
 			R json.RawMessage `json:"r"`
 		}]},
 		{"map key", "map keys must be strings", routeBody[struct {
@@ -227,7 +226,7 @@ func TestRegistrationPanics(t *testing.T) {
 			api.Group().Route(http.MethodGet, "/x", handle[*int, struct{}])
 		}},
 		{"embedded pointer", "embed the struct by value", routeBody[struct{ *Embedded }]},
-		{"duplicate JSON property", `duplicate JSON property "e"`, func(*API) {
+		{"duplicate JSON property", `JSON property "e" is declared twice`, func(*API) {
 			fieldsOf(reflect.StructOf([]reflect.StructField{
 				{Name: "A", Type: reflect.TypeFor[int](), Tag: `json:"e"`},
 				{Name: "B", Type: reflect.TypeFor[int](), Tag: `json:"e"`},
@@ -428,8 +427,71 @@ func TestRegistrationPanics(t *testing.T) {
 		{"tag on an embedded struct", "the minimum tag has no effect on", routeInput[struct {
 			pagination `minimum:"5"`
 		}]},
+		{"malformed tag", "malformed struct tag", func(*API) {
+			checkTags("T.F", reflect.StructTag("json:\"s\" maxLength: \"5\""), fieldTags)
+		}},
+		{"unquoted tag value", "malformed struct tag", func(*API) {
+			checkTags("T.F", reflect.StructTag("json:\"s\" maxLength:5"), fieldTags)
+		}},
+		{"option outside the json tag", "malformed struct tag", func(*API) {
+			checkTags("T.F", reflect.StructTag("json:\"s\",omitempty"), fieldTags)
+		}},
+		{"unclosed tag value", "malformed struct tag", func(*API) {
+			checkTags("T.F", reflect.StructTag("json:\"s\" maxLength:\"5"), fieldTags)
+		}},
+		{"tag written twice", "the maxLength tag is written twice", routeBody[struct {
+			S string `json:"s" maxLength:"5" maxLength:"50"`
+		}]},
+		{"misspelled json option", "unknown json option \"omitempy\"", routeBody[struct {
+			S string `json:"s,omitempy"`
+		}]},
+		{"json/v2 option", "unknown json option \"nocase\"", routeBody[struct {
+			S string `json:"s,nocase"`
+		}]},
+		{"enum value with a space", "enum value \" b\" of", routeBody[struct {
+			S string `json:"s" enum:"a, b"`
+		}]},
+		{"empty enum value", "enum value \"\" of", routeBody[struct {
+			S string `json:"s" enum:"a,b,"`
+		}]},
+		{"enum value twice", "is listed twice", routeBody[struct {
+			S string `json:"s" enum:"a,a"`
+		}]},
+		{"number enum value twice", "is listed twice", routeBody[struct {
+			N int `json:"n" enum:"1,1.0"`
+		}]},
+		{"list default with a space", "list item \" b\" of", routeInput[struct {
+			L []string `query:"l" default:"a, b"`
+		}]},
+		{"Trailer header parameter", "into Request.Trailer", routeInput[struct {
+			H string `header:"Trailer"`
+		}]},
+		{"query parameter without a name", "needs a name", routeInput[struct {
+			Q string `query:","`
+		}]},
+		{"shadowed embedded field", "JSON property \"a\" is declared twice in", func(*API) {
+			fieldsOf(reflect.StructOf([]reflect.StructField{{Name: "ShadowA", Type: reflect.TypeFor[ShadowA](), Tag: "", Anonymous: true}, {Name: "A", Type: reflect.TypeFor[int](), Tag: "json:\"a\""}}))
+		}},
+		{"two embedded fields with one name", "JSON property \"a\" is declared twice in", func(*API) {
+			fieldsOf(reflect.StructOf([]reflect.StructField{{Name: "ShadowA", Type: reflect.TypeFor[ShadowA](), Tag: "", Anonymous: true}, {Name: "ShadowB", Type: reflect.TypeFor[ShadowB](), Tag: "", Anonymous: true}}))
+		}},
+		{"json.Number", "json.Number is not supported", routeBody[struct {
+			N json.Number `json:"n"`
+		}]},
+		{"unexported json field", "is unexported, so its json tag has no effect", func(*API) {
+			fieldsOf(reflect.StructOf([]reflect.StructField{{Name: "n", PkgPath: "rally", Type: reflect.TypeFor[int](), Tag: `json:"n"`}}))
+		}},
+		{"query list of pointers", "is a list of pointers", routeInput[struct {
+			L []*int `query:"l" default:""`
+		}]},
 		{"pattern without a table", "cells", routeBody[struct {
 			S string `json:"s" pattern:"^(\\w+ ?){300}$"`
+		}]},
+		{"empty list default item", "list item \"\" of", routeInput[struct {
+			L []string `query:"l" default:"a,,b"`
+		}]},
+		{"trailing comma in json tag", "empty json option", routeBody[struct {
+			A int `json:"a,"`
 		}]},
 		{"path without a leading slash", "the path must start with /", func(api *API) {
 			api.Group().Route(http.MethodGet, "api.example.com/x", noop)
@@ -444,6 +506,14 @@ func TestRegistrationPanics(t *testing.T) {
 			c.register(newAPI())
 		})
 	}
+}
+
+type ShadowA struct {
+	A int `json:"a" minimum:"1"`
+}
+
+type ShadowB struct {
+	A int `json:"a"`
 }
 
 type listBody struct {
@@ -535,4 +605,15 @@ type body struct {
 
 type sBody struct {
 	S string `json:"s"`
+}
+
+func TestEmptyJSONOption(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "empty json option") {
+			t.Errorf("panic %v", r)
+		}
+	}()
+	routeBody[struct {
+		A *int `json:"a,omitempty,"`
+	}](newAPI())
 }

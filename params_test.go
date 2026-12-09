@@ -350,3 +350,16 @@ func getMe2(ctx context.Context, in struct {
 }) (cookieEcho, error) {
 	return cookieEcho{in.Session, in.Theme, in.N}, nil
 }
+func hasCode(got []string, code string) bool {
+	return slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, code) })
+}
+
+func problemCode(t *testing.T, w *httptest.ResponseRecorder) string {
+	t.Helper()
+	var p struct {
+		Code   string            `json:"code"`
+		Errors []json.RawMessage `json:"errors"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &p)
+	return fmt.Sprintf("%d %s %d", w.Code, p.Code, len(p.Errors))
+}

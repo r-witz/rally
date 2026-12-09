@@ -143,14 +143,23 @@ func parseRules(where string, tag reflect.StructTag, t reflect.Type, allowed []s
 	}
 	if e, ok := tag.Lookup("enum"); ok {
 		for v := range strings.SplitSeq(e, ",") {
+			if v == "" || strings.TrimSpace(v) != v {
+				panic(fmt.Errorf("rally: enum value %q of %s is empty or has spaces around it: write enum values as a,b,c", v, where))
+			}
 			switch {
 			case isStr:
+				if slices.Contains(s.enum.strs, v) {
+					panic(fmt.Errorf("rally: enum value %q of %s is listed twice", v, where))
+				}
 				s.enum.strs = append(s.enum.strs, v)
 				s.enum.values = append(s.enum.values, v)
 			case isNum:
 				b, ok := newBound(v)
 				if !ok {
 					panic(fmt.Errorf("rally: invalid enum value %q on %s: expected a JSON number", v, where))
+				}
+				if slices.ContainsFunc(s.enum.nums, func(n bound) bool { return n.dec.cmp(b.dec) == 0 }) {
+					panic(fmt.Errorf("rally: enum value %s of %s is listed twice", v, where))
 				}
 				s.enum.nums = append(s.enum.nums, b)
 				s.enum.values = append(s.enum.values, json.Number(v))
