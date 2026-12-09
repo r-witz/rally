@@ -265,7 +265,7 @@ Where errors come from:
 
   notes.Route("GET", "/notes/{id}", getNote).Errors(ErrNoteNotFound)
   ```
-  The code is a camelCase constant: a string built at run time, such as `"db: " + err.Error()`, does not compile, so no internal text reaches clients. Wrapping the error with `%w` keeps it for `errors.Is` and your logs, and the client still gets `"code": "noteNotFound"`. Any other error, or one whose status the route does not declare, is logged with `slog` and answered with a generic 500: the document lists every status a client can get.
+  The code is a camelCase constant: a string built at run time, such as `"db: " + err.Error()`, does not compile, so no internal text reaches clients. Wrapping the error with `%w` keeps it for `errors.Is` and your logs, and the client still gets `"code": "noteNotFound"`. Any other error, or one whose status and code the route does not declare, is logged with `slog` and answered with a generic 500: the document lists every status and code a client can get.
 - **Panics** are logged with their stack and answered with a 500.
 - **Unknown routes** get a 404, or a 405 with `Allow`; `OPTIONS` on an existing path gets a 204 with `Allow`.
 

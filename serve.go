@@ -39,7 +39,7 @@ func (h *operationHandler[I, O]) ServeHTTP(w http.ResponseWriter, r *http.Reques
 }
 
 func (p *plan) writeHandlerError(w http.ResponseWriter, r *http.Request, err error) {
-	if pr := asProblem(err); pr != nil && !slices.Contains(p.errStatuses, pr.Status) {
+	if pr := asProblem(err); pr != nil && !slices.Contains(p.codes[pr.Status], pr.Code) {
 		err = fmt.Errorf("undeclared error, list it in the route's Errors: %v", err)
 	}
 	writeError(w, r, err)

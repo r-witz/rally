@@ -99,8 +99,8 @@ type Route struct {
 
 // Errors declares the errors the route's handler returns. Like Status, it
 // must be called before the API serves requests.
-// A handler returning an error whose status is not declared, nor sent by
-// rally itself, is a bug: the client gets a 500 and the error is logged.
+// A handler returning an error whose status and code the route does not
+// declare is a bug: the client gets a 500 and the error is logged.
 func (r *Route) Errors(errs ...error) *Route {
 	registration.Lock()
 	defer registration.Unlock()
@@ -143,11 +143,11 @@ type plan struct {
 	bodyDec decFunc
 	maxBody int64
 
-	status      int
-	errStatuses []int
-	headers     []headerWriter
-	setCookie   []int
-	outEnc      encFunc
+	status    int
+	codes     map[int][]string
+	headers   []headerWriter
+	setCookie []int
+	outEnc    encFunc
 }
 
 var methods = []string{
@@ -221,6 +221,8 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	}
 	r.addErrors(append(rallyErrors, errUnexpected))
 	r.addErrors(declared)
+
+	p.codes = r.codes
 	c.mux.Handle(route, newOp(p))
 	for x := g; x != nil; x = x.parent {
 		x.routes = true
@@ -239,9 +241,6 @@ func (r *Route) addErrors(ps []*problem) {
 	for _, p := range ps {
 		if !slices.Contains(r.codes[p.Status], p.Code) {
 			r.codes[p.Status] = append(r.codes[p.Status], p.Code)
-		}
-		if !slices.Contains(r.plan.errStatuses, p.Status) {
-			r.plan.errStatuses = append(r.plan.errStatuses, p.Status)
 		}
 		r.doc.Responses[strconv.Itoa(p.Status)] = &response{
 			Description: http.StatusText(p.Status) + ": " + strings.Join(r.codes[p.Status], ", "),
