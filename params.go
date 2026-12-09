@@ -57,6 +57,9 @@ func paramLocation(f reflect.StructField) (in paramIn, name string) {
 func newParamBinder(r *Route, f reflect.StructField, index []int) (paramBinder, *param) {
 	in, name := paramLocation(f)
 	where := fmt.Sprintf("%s parameter %q of %s", inNames[in], name, r.route)
+	if name == "" {
+		panic(fmt.Errorf("rally: %s needs a name", where))
+	}
 	if !f.IsExported() {
 		panic(fmt.Errorf("rally: %s is the unexported field %s, which rally cannot set: export it", where, f.Name))
 	}
@@ -83,6 +86,9 @@ func newParamBinder(r *Route, f reflect.StructField, index []int) (paramBinder, 
 	if kindOf(t) == kindSlice {
 		if in != inQuery {
 			panic(fmt.Errorf("rally: %s: only query parameters can be lists", where))
+		}
+		if t.Elem().Kind() == reflect.Pointer {
+			panic(fmt.Errorf("rally: %s is a list of pointers, but a query string cannot say null: use []%s", where, t.Elem().Elem()))
 		}
 		b.many = sliceParamSetter(rules, paramSetter(where, t.Elem(), items))
 	} else {
@@ -243,7 +249,7 @@ func unescapeQuery(d *decodeState, s string) (string, bool) {
 	return u, true
 }
 
-var movedHeaders = map[string]string{"Host": "Host", "Transfer-Encoding": "TransferEncoding"}
+var movedHeaders = map[string]string{"Host": "Host", "Transfer-Encoding": "TransferEncoding", "Trailer": "Trailer"}
 
 func checkHeaderName(name, where string) string {
 	if !isToken(name) {
