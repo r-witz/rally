@@ -174,16 +174,34 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 		panic(fmt.Errorf("rally: %s: its operation ID %q, made from the method and the path, is already the one of %s: rename one of the paths", route, id, prev))
 	}
 
+	docPath := strings.ReplaceAll(strings.ReplaceAll(path, "...}", "}"), "{$}", "")
+	template := docPath
+	for _, name := range pathParams(docPath) {
+		template = strings.Replace(template, "{"+name+"}", "{}", 1)
+	}
+	if other, ok := c.templates[template]; ok && other != docPath {
+		panic(fmt.Errorf("rally: %s: OpenAPI cannot tell %s and %s apart, which differ only by parameter names: use the same names", route, docPath, other))
+	}
+
 	p := &plan{maxBody: c.config.MaxBody}
 	doc := &opDoc{OperationID: id, Responses: map[string]*response{}}
 	r := &Route{core: c, route: route, method: method, path: path, id: id, plan: p, doc: doc, codes: map[int][]string{}}
 	var declared []*problem
 	for x := g; x != nil; x = x.parent {
-		x.routes = true
 		declared = append(slices.Clip(x.errors), declared...)
 	}
 
 	c.registry.claims = map[reflect.Type]typeUse{}
+	c.registry.added = c.registry.added[:0]
+	defer func() {
+		if v := recover(); v != nil {
+			for _, name := range c.registry.added {
+				delete(c.registry.schemas, name)
+				delete(c.registry.types, name)
+			}
+			panic(v)
+		}
+	}()
 	r.compileInput(in)
 	r.compileOutput(out)
 	status := http.StatusOK
@@ -200,16 +218,10 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	}
 	r.addErrors(append(rallyErrors, errUnexpected))
 	r.addErrors(declared)
-
-	docPath := strings.ReplaceAll(strings.ReplaceAll(path, "...}", "}"), "{$}", "")
-	template := docPath
-	for _, name := range pathParams(docPath) {
-		template = strings.Replace(template, "{"+name+"}", "{}", 1)
-	}
-	if other, ok := c.templates[template]; ok && other != docPath {
-		panic(fmt.Errorf("rally: %s: OpenAPI cannot tell %s and %s apart, which differ only by parameter names: use the same names", route, docPath, other))
-	}
 	c.mux.Handle(route, newOp(p))
+	for x := g; x != nil; x = x.parent {
+		x.routes = true
+	}
 	c.templates[template] = docPath
 	if c.doc.Paths[docPath] == nil {
 		c.doc.Paths[docPath] = pathItem{}
