@@ -24,6 +24,10 @@ func (h *operationHandler[I, O]) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		writeProblem(w, errNotAcceptable)
 		return
 	}
+	if h.bodyDec == nil && r.ContentLength != 0 && hasBody(r) {
+		writeProblem(w, errBodyNotAllowed)
+		return
+	}
 	s := getState()
 	defer putState(s)
 	var in I
@@ -74,6 +78,15 @@ func putState(s *state) {
 	*d = decodeState{errs: d.errs[:0], frames: d.frames[:0], scratch: d.scratch, body: d.body, query: d.query[:0]}
 	*e = encodeState{buf: e.buf[:0]}
 	statePool.Put(s)
+}
+
+func hasBody(r *http.Request) bool {
+	if r.ContentLength != -1 {
+		return r.ContentLength > 0
+	}
+	var b [1]byte
+	n, _ := io.ReadFull(r.Body, b[:])
+	return n > 0
 }
 
 func (p *plan) readInput(w http.ResponseWriter, r *http.Request, in reflect.Value, d *decodeState) bool {
@@ -133,6 +146,7 @@ var (
 	errBodyUnreadable       = newProblem(http.StatusBadRequest, "bodyUnreadable")
 	errBodyTooLarge         = newProblem(http.StatusRequestEntityTooLarge, "bodyTooLarge")
 	errUnsupportedMediaType = newProblem(http.StatusUnsupportedMediaType, "unsupportedMediaType")
+	errBodyNotAllowed       = newProblem(http.StatusBadRequest, "bodyNotAllowed")
 )
 
 func (p *plan) readBody(d *decodeState, r *http.Request, in reflect.Value, hasContentType bool) *problem {

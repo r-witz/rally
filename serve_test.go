@@ -233,6 +233,39 @@ func TestResponseHeaderValues(t *testing.T) {
 	}
 }
 
+func TestBodyNotAllowed(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodPost, "/act", handle[struct {
+		Q string `query:"q" default:""`
+	}, struct{}])
+	if got := problemCode(t, do(api, http.MethodPost, "/act?q=%zz", "{}")); got != "400 bodyNotAllowed 0" {
+		t.Errorf("body: %s", got)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/act", strings.NewReader("{}"))
+	r.ContentLength = -1
+	w := httptest.NewRecorder()
+	api.ServeHTTP(w, r)
+	if got := problemCode(t, w); got != "400 bodyNotAllowed 0" {
+		t.Errorf("chunked body: %s", got)
+	}
+	r = httptest.NewRequest(http.MethodPost, "/act", strings.NewReader(""))
+	r.ContentLength = -1
+	w = httptest.NewRecorder()
+	api.ServeHTTP(w, r)
+	if w.Code != http.StatusNoContent {
+		t.Errorf("empty chunked body: %d", w.Code)
+	}
+	if w := do(api, http.MethodPost, "/act", ""); w.Code != http.StatusNoContent {
+		t.Errorf("no body: %d", w.Code)
+	}
+	if got := problemCode(t, do(api, http.MethodPost, "/act", "1")); got != "400 bodyNotAllowed 0" {
+		t.Errorf("one byte: %s", got)
+	}
+	if !strings.Contains(string(api.OpenAPI()), "bodyNotAllowed") {
+		t.Error("bodyNotAllowed is not documented")
+	}
+}
+
 func TestQValues(t *testing.T) {
 	api := newAPI()
 	api.Group().Route(http.MethodGet, "/r", returns(struct {
@@ -451,4 +484,51 @@ func FuzzContentType(f *testing.F) {
 			t.Errorf("isJSONMediaType(%q) = %v, want %v", ct, got, want)
 		}
 	})
+}
+
+func TestBodyOverRealServers(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodDelete, "/n", func(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil })
+	api.Group().Route(http.MethodPost, "/n", func(_ context.Context, in struct {
+		A int `json:"a"`
+	}) (struct{}, error) {
+		return struct{}{}, nil
+	})
+	for _, h2 := range []bool{false, true} {
+		srv := httptest.NewUnstartedServer(api)
+		srv.EnableHTTP2 = h2
+		srv.StartTLS()
+		client := srv.Client()
+		for _, c := range []struct {
+			method, body  string
+			unknownLength bool
+			want          int
+		}{
+			{"DELETE", "", false, 204},
+			{"DELETE", "{}", false, 400},
+			{"DELETE", "{}", true, 400},
+			{"DELETE", "", true, 204},
+			{"POST", `{"a":1}`, true, 204},
+			{"POST", `{"a":1}`, false, 204},
+		} {
+			var body io.Reader = strings.NewReader(c.body)
+			if c.unknownLength {
+				body = io.MultiReader(strings.NewReader(c.body))
+			}
+			req, _ := http.NewRequest(c.method, srv.URL+"/n", body)
+			if c.body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			res, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			io.Copy(io.Discard, res.Body)
+			res.Body.Close()
+			if res.StatusCode != c.want || res.ProtoMajor != map[bool]int{false: 1, true: 2}[h2] {
+				t.Errorf("h2 %v %s %q unknown length %v: %s %d, want %d", h2, c.method, c.body, c.unknownLength, res.Proto, res.StatusCode, c.want)
+			}
+		}
+		srv.Close()
+	}
 }
