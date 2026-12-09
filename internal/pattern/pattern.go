@@ -137,11 +137,9 @@ type Pattern struct {
 
 	backward *Pattern
 
-	literal  bool
-	text     string
-	anchors  position
-	least    int
-	required rune
+	literal bool
+	text    string
+	anchors position
 }
 
 type patternError string
@@ -183,7 +181,7 @@ func Compile(src string) (p *Pattern, err error) {
 			p.readBackward(src, maxBackwardTable)
 		}
 		if p.backward == nil {
-			p.summarize()
+			panic(patternError(fmt.Sprintf("its table needs more than %d cells (states × character classes): lower the repetition counts, or check lengths with maxLength and counts with maxItems", maxPatternTable)))
 		}
 	}
 	return p, nil
@@ -253,38 +251,6 @@ func (p *Pattern) spell(reversed bool) bool {
 	}
 	p.literal, p.text, p.anchors = true, string(text), anchors
 	return true
-}
-
-func (p *Pattern) summarize() {
-	least, required := make([]int, len(p.insts)), make([]int, len(p.insts))
-	for pc := 1; pc < len(p.insts); pc++ {
-		inst := &p.insts[pc]
-		switch {
-		case inst.op != instSplit:
-			least[pc], required[pc] = least[inst.out], required[inst.out]
-		case inst.out >= pc:
-			least[pc], required[pc] = least[inst.alt], required[inst.alt]
-		default:
-			a, b := required[inst.out], required[inst.alt]
-			for a != b {
-				if a < b {
-					a, b = b, a
-				}
-				a = required[p.insts[a].out]
-			}
-			least[pc], required[pc] = min(least[inst.out], least[inst.alt]), a
-		}
-		if inst.op == instSet {
-			least[pc]++
-			if _, single := p.only(inst.set); single {
-				required[pc] = pc
-			}
-		}
-	}
-	p.least, p.required = least[p.start], -1
-	if pc := required[p.start]; pc != 0 {
-		p.required, _ = p.only(p.insts[pc].set)
-	}
 }
 
 func (p *patternParser) fail(format string, args ...any) {
@@ -613,7 +579,7 @@ func (p *patternParser) property() []runeRange {
 
 func (p *Pattern) add(inst patternInst) int {
 	if len(p.insts) == maxPatternInsts {
-		panic(patternError("the pattern is too large"))
+		panic(patternError(fmt.Sprintf("the pattern is too large: more than %d instructions (nested repetition counts multiply)", maxPatternInsts)))
 	}
 	p.insts = append(p.insts, inst)
 	return len(p.insts) - 1
@@ -779,18 +745,14 @@ func (p *Pattern) matchesWithoutTable(s string) bool {
 	switch {
 	case p.backward != nil:
 		return p.backward.matchesBackward(s)
-	case p.literal && p.anchors == 0:
+	case p.anchors == 0:
 		return strings.Contains(s, p.text)
-	case p.literal && p.anchors == atBegin:
+	case p.anchors == atBegin:
 		return strings.HasPrefix(s, p.text)
-	case p.literal && p.anchors == atEnd:
+	case p.anchors == atEnd:
 		return strings.HasSuffix(s, p.text)
-	case p.literal:
-		return s == p.text
-	case len(s) < p.least || p.required >= 0 && !strings.ContainsRune(s, p.required):
-		return false
 	}
-	return p.simulate(s)
+	return s == p.text
 }
 
 func (p *Pattern) matchesBackward(s string) bool {
@@ -806,22 +768,6 @@ func (p *Pattern) matchesBackward(s string) bool {
 		}
 	}
 	return p.table[row+p.width-1] != 0
-}
-
-func (p *Pattern) simulate(s string) bool {
-	kernel, closed, at := p.kernel(), p.kernel(), atBegin
-	anchored := p.asserts(p.start, assertBegin)
-	for _, r := range s {
-		class := p.class(r)
-		if p.closure(closed, kernel, at|p.wordAt(class, beforeWord)) {
-			return true
-		}
-		if p.consume(kernel, closed, class) == 0 && anchored {
-			return false
-		}
-		at = p.wordAt(class, afterWord)
-	}
-	return p.closure(closed, kernel, at|atEnd)
 }
 
 func (p *Pattern) kernel() []uint64 {

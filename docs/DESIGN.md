@@ -58,9 +58,9 @@ Strings are scanned 8 bytes at a time while they are plain ASCII. Struct keys ar
 
 ## Patterns
 
-`internal/pattern` parses the ECMAScript dialect that JSON Schema names (Unicode mode) and compiles it into a byte-level table, read forward or backward, of up to 4096 states. A pattern without a table is simulated. Either way, matching takes time linear in the string.
+`internal/pattern` parses the ECMAScript dialect that JSON Schema names (Unicode mode) and compiles it into a byte-level table, read forward or backward, of up to 32,768 cells (states × character classes). A pattern that needs a larger table panics at registration, so matching always reads each byte once.
 
-Literal patterns, the shortest possible match and a required character are checked before scanning. Lookaround, backreferences and named groups are not supported, and panic at registration.
+Literal patterns are matched without a table. Lookaround, backreferences and named groups are not supported, and panic at registration.
 
 ## Testing
 
