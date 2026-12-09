@@ -203,7 +203,7 @@ rally: main.NoteInput.Tags is a list in a request body without maxItems: bound i
 - **Headers and cookies.** Invalid header and cookie names; the `Host`, `Transfer-Encoding`, `Trailer` and `Cookie` request headers (use `cookie:"name"`); response headers that rally or net/http set (`Content-Type`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Trailer`...); a `Set-Cookie` header that is not a `[]*http.Cookie`.
 - **Types.** Unsupported types, such as interfaces, `[]byte`, arrays, maps with non-string keys, `json.Number`, a type with a custom `MarshalJSON`, or a query list of pointers (`[]*int`).
 - **Configuration.** A `Config` without `Title` or `Version`, a negative `MaxBody`.
-- **Routes.** A path parameter without its field, a method outside that list (`get`, `PURGE`), a path ending with `/`, two paths that differ only by parameter names, two routes with the same operation ID, a status out of range, an error code that is not camelCase, an error not made by `rally.Error`, `Use` or `Errors` on a group that already has routes.
+- **Routes.** A path parameter without its field, a method outside that list (`get`, `PURGE`), a path ending with `/`, two paths that differ only by parameter names, two routes with the same operation ID, a status out of range, an error code that is not camelCase or that rally sends itself (`notFound`), an error status without a standard reason phrase (`499`), an error not made by `rally.Error`, `Errors` on a group that already has routes, and adding a route or calling `Status`, `Errors`, `Doc` or `Deprecated` once the API has served a request.
 
 ### At request time
 

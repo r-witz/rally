@@ -127,6 +127,7 @@ func TestOutputs(t *testing.T) {
 		t.Errorf("documented responses: %+v", docOf(api).Paths)
 	}
 
+	api = newAPI()
 	api.Group().Route(http.MethodGet, "/nan", returns(struct {
 		ETag string  `header:"ETag"`
 		F    float64 `json:"f"`
