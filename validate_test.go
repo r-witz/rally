@@ -157,7 +157,7 @@ func TestExclusiveBoundsAndMultipleOf(t *testing.T) {
 		`{"i":1,"u":0,"f":0.1,"m":{}}`:                           {"body/i: exclusiveMinimum 1.5", "body/i: multipleOf 2", "body/u: exclusiveMinimum 0", "body/f: exclusiveMinimum 0.1", "body/m: minProperties 1"},
 		`{"i":10,"u":1,"f":1,"m":{"a":1,"b":2,"c":3}}`:           {"body/i: exclusiveMaximum 10", "body/f: exclusiveMaximum 1", "body/m: maxProperties 2"},
 		`{"i":3,"u":1,"f":0.25,"m":{"a":1}}`:                     {"body/i: multipleOf 2", "body/f: multipleOf 0.1"},
-		`{"i":2,"u":1,"f":0.1000000000000000000001,"m":{"a":1}}`: {"body/f: multipleOf 0.1"},
+		`{"i":2,"u":1,"f":0.1000000000000000000001,"m":{"a":1}}`: {"body/f: exclusiveMinimum 0.1", "body/f: multipleOf 0.1"},
 	} {
 		_, errs, err := ourDecode[s](t, in)
 		if err != nil || !slices.Equal(describe(errs), want) {

@@ -545,7 +545,7 @@ func intDecoder[T int64 | uint64](s *intSetter[T]) decFunc {
 }
 
 func floatDecoder(t reflect.Type, r *rules) decFunc {
-	s := &floatSetter{bits: t.Bits(), rules: numberRules(r)}
+	s := newFloatSetter(t, r)
 	return func(d *decodeState, v reflect.Value) {
 		if !isNumberStart(d.buf[d.pos]) {
 			d.mismatch(`"number"`)

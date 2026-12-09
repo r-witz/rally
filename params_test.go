@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"reflect"
 	"slices"
@@ -383,6 +384,22 @@ func TestParamsMustBeUTF8(t *testing.T) {
 
 func hasCode(got []string, code string) bool {
 	return slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, code) })
+}
+
+func TestEmptyTextRejected(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodPost, "/t", handle[struct {
+		Q netip.Addr `query:"q"`
+		A netip.Addr `json:"a"`
+	}, struct{}])
+	got := problems(do(api, http.MethodPost, "/t?q=", `{"a":"::1"}`))
+	if want := []string{"query.q: minLength 1"}; !slices.Equal(got, want) {
+		t.Errorf("query: %q, want %q", got, want)
+	}
+	got = problems(do(api, http.MethodPost, "/t?q=::1", `{"a":""}`))
+	if want := []string{"body/a: minLength 1"}; !slices.Equal(got, want) {
+		t.Errorf("body: %q, want %q", got, want)
+	}
 }
 
 func problemCode(t *testing.T, w *httptest.ResponseRecorder) string {

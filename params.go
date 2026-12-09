@@ -380,7 +380,7 @@ func paramSetter(where string, t reflect.Type, r *rules) func(d *decodeState, s 
 	case kindUint:
 		return intParamSetter(newIntSetter[uint64](t, r))
 	case kindFloat:
-		f := &floatSetter{bits: t.Bits(), rules: numberRules(r)}
+		f := newFloatSetter(t, r)
 		return func(d *decodeState, s string, v reflect.Value) {
 			if _, ok := parseDecimal(s); !ok || !f.set(d, []byte(s), v) {
 				d.addErr("type", `"number"`)
