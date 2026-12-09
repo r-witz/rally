@@ -199,10 +199,16 @@ func (d *decodeState) scanString() ([]byte, bool) {
 					if i+1 >= len(buf) || buf[i] != '\\' || buf[i+1] != 'u' {
 						d.syntaxErr("invalid surrogate in string")
 					}
-					if r2 := hex4(buf[i+2:]); r2 < 0xDC00 || r2 > 0xDFFF {
+					r2 := hex4(buf[i+2:])
+					if r2 < 0xDC00 || r2 > 0xDFFF {
 						d.syntaxErr("invalid surrogate in string")
 					}
+					if isNoncharacter(utf16.DecodeRune(r, r2)) {
+						d.syntaxErr("noncharacter in string")
+					}
 					i += 6
+				case isNoncharacter(r):
+					d.syntaxErr("noncharacter in string")
 				}
 			default:
 				d.syntaxErr("invalid escape in string")
@@ -216,9 +222,30 @@ func (d *decodeState) scanString() ([]byte, bool) {
 				d.pos = i
 				d.syntaxErr("invalid UTF-8 in string")
 			}
+			if isNoncharacter(r) {
+				d.pos = i
+				d.syntaxErr("noncharacter in string")
+			}
 			i += size
 		}
 	}
+}
+
+func isNoncharacter(r rune) bool { return r >= 0xFDD0 && r <= 0xFDEF || r&0xFFFE == 0xFFFE }
+
+func validText(s string) bool {
+	for i := 0; i < len(s); {
+		if s[i] < utf8.RuneSelf {
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 || isNoncharacter(r) {
+			return false
+		}
+		i += size
+	}
+	return true
 }
 
 func special8(w uint64) uint64 {

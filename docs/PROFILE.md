@@ -25,7 +25,7 @@ This file is the specification of rally: every behaviour visible to a client or 
 | # | Behaviour | Reference | Class | Test | Status |
 |---|---|---|---|---|---|
 | 1.1 | The body is parsed by the RFC 8259 grammar; any other text is a 400 `syntax` error. | RFC 8259 §2-§7 | R | `TestJSONTestSuite` (`y_`, `n_`) | ✅ |
-| 1.2 | Text that is not UTF-8, and lone surrogates, raw or escaped (`\uD800`), are rejected. | RFC 8259 §8.1, §8.2; RFC 7493 §2.1 | R | `TestJSONTestSuite` (`i_string_*`) | ✅ |
+| 1.2 | Text that is not UTF-8, lone surrogates and Unicode noncharacters (U+FDD0 to U+FDEF, and U+FFFE and U+FFFF of every plane), raw or escaped (`\uD800`, `\uFFFE`), are rejected, in bodies and parameters. | RFC 8259 §8.1, §8.2; RFC 7493 §2.1 | R | `TestJSONTestSuite` (`i_string_*`, and the `y_` noncharacter documents it lists), `TestNoncharactersRejected`, `TestParamsMustBeUTF8` | ✅ |
 | 1.3 | A byte order mark is rejected. | RFC 8259 §8.1 (a parser MAY ignore it) | S | `TestJSONTestSuite` (`i_structure_UTF-8_BOM_empty_object`) | ✅ |
 | 1.4 | Duplicate member names are rejected (`duplicate`). | RFC 8259 §4 (SHOULD be unique); RFC 7493 §2.3 (MUST NOT) | R | `TestProtocol`, `TestDecodeScalars` | ✅ |
 | 1.5 | Member names match exactly: `NAME` is not `name`. | RFC 8259 §8.3 | R | `TestProtocol`, `TestDecodeScalars` | ✅ |
@@ -89,9 +89,9 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 | 5.1 | Path parameters are percent-decoded once by ServeMux and always required. | OAS 3.2.1 Parameter Object (path parameters required) | R | `TestProtocol` | ✅ |
 | 5.2 | A header parameter sent in several field lines is a 400 (`duplicate`). | RFC 9110 §5.3 (a sender MUST NOT repeat a field that is not a list) | S | `TestProtocol`, `TestMalformedQueries` | ✅ |
 | 5.3 | An empty header is the empty value, as `?q=` (row 4.8). | RFC 9110 §5.5 (empty field values are legal) | R | `TestProtocol` | ✅ |
-| 5.4 | A cookie parameter is the value of the pair with its name in the `Cookie` header, as sent: not percent-decoded, and surrounding double quotes are part of the value. Names are compared exactly. | RFC 6265 §4.1.1 (the cookie-value production includes the double quotes), §5.2 (user agents store the value as received, stripping whitespace only; only attribute names are case-insensitive), §5.4; OAS 3.2.1 Parameter Object ("any apparent percent-encoding MUST NOT be decoded" for `style: cookie`) | R | `TestProtocol`, `TestCookies` | ✅ |
+| 5.4 | A cookie parameter is the value of the pair with its name in the `Cookie` header, as sent: not percent-decoded, and surrounding double quotes are part of the value. Names are compared exactly; a name with spaces around it is a 400 (row 5.6). | RFC 6265 §4.1.1 (the cookie-value production includes the double quotes), §5.2 (user agents store the value as received, stripping whitespace only; only attribute names are case-insensitive), §5.4; OAS 3.2.1 Parameter Object ("any apparent percent-encoding MUST NOT be decoded" for `style: cookie`) | R | `TestProtocol`, `TestCookies` | ✅ |
 | 5.5 | A cookie parameter whose name appears twice in the `Cookie` header is a 400 (`duplicate`); so is each cookie parameter when the request has several `Cookie` fields (net/http merges the HTTP/2 ones first). | RFC 6265 §4.2.2 (servers SHOULD NOT rely on the order of same-name cookies), §5.4 (a user agent MUST NOT send several `Cookie` fields); RFC 9113 §8.2.3 | S | `TestProtocol`, `TestCookies` | ✅ |
-| 5.6 | A cookie parameter whose value is not a cookie-value is a 400 (`syntax`). Cookies that are not parameters are ignored, whatever they hold: other applications of the host and its parent domains set them too. | RFC 6265 §4.1.1 (cookie-octet excludes space, `"`, `,`, `;`, `\`, controls), §8.5, §8.6 | S | `TestProtocol`, `TestCookies` | ✅ |
+| 5.6 | A cookie parameter whose value is not a cookie-value is a 400 (`syntax`), and so is a pair whose name is the parameter's with spaces around it (`theme =dark`). Cookies that are not parameters are ignored, whatever they hold: other applications of the host and its parent domains set them too. | RFC 6265 §4.1.1 (cookie-octet excludes space, `"`, `,`, `;`, `\`, controls), §8.5, §8.6 | S | `TestProtocol`, `TestCookies`, `TestCookieNameWithSpace` | ✅ |
 | 5.7 | Cookie parameters are documented with `style: cookie` and their schema. | OAS 3.2.1 Parameter Object (`style: "cookie"` SHOULD be used with `in: "cookie"`) | R | `TestCookies`, `TestProtocol` | ✅ |
 | 5.8 | A query, header or cookie parameter is required unless it has a default or is a pointer: its absence is a 400 (`required`). | OAS 3.2.1 Parameter Object (`required`) | P | `TestParamErrors`, `TestCookies` | ✅ |
 
@@ -99,10 +99,10 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 
 | # | Behaviour | Reference | Class | Test | Status |
 |---|---|---|---|---|---|
-| 6.1 | A body with a `Content-Type` other than `application/json` or `*/*+json` gets a 415. | RFC 9110 §15.5.16; RFC 6839 §3.1 | R | `TestProtocol`, `TestIsJSONMediaType` | ✅ |
+| 6.1 | A body with a `Content-Type` other than `application/json` or `*/*+json` gets a 415, and so does a malformed one (`application/+json`, `application/json; charset`). | RFC 9110 §15.5.16; RFC 6839 §3.1 | R | `TestProtocol`, `TestIsJSONMediaType`, `TestContentTypeGrammar` | ✅ |
 | 6.2 | A body without `Content-Type` gets a 415. | RFC 9110 §8.3 (MAY assume octet-stream); Spring, ASP.NET Core, Echo answer 415 | S | `TestProtocol` | ✅ |
 | 6.3 | A `charset` parameter is ignored. | RFC 8259 §11 ("no effect on compliant recipients") | R | `TestProtocol` | ✅ |
-| 6.4 | A request whose `Accept` excludes `application/json` gets a 406 on operations that answer with a body; the most specific matching media range decides. Errors are sent as `application/problem+json` whatever `Accept` says. | RFC 9110 §12.4.1 (406 or disregard), §12.5.1 | S | `TestProtocol`, `TestUnknownRoutes` | ✅ |
+| 6.4 | A request whose `Accept` excludes `application/json` gets a 406 on operations that answer with a body; the most specific matching media range decides. A `q` value outside the RFC 9110 grammar makes its range unacceptable; `q=.2`, sent by Java before JDK 19 (JDK-8163921), is read as `0.2` (class C). Errors are sent as `application/problem+json` whatever `Accept` says. | RFC 9110 §12.4.1 (406 or disregard), §12.5.1 | S | `TestProtocol`, `TestUnknownRoutes`, `TestQValues` | ✅ |
 | 6.5 | Responses with a body are `application/json`, errors `application/problem+json`, without `charset`. | RFC 8259 §11; RFC 9457 §3 | R | `TestProtocol` | ✅ |
 
 ## 7. Methods and routing

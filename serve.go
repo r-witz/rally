@@ -188,8 +188,7 @@ func acceptsJSON(fields []string) bool {
 			ok := true
 			for p := range strings.SplitSeq(params, ";") {
 				if k, v, _ := strings.Cut(p, "="); strings.EqualFold(strings.TrimSpace(k), "q") {
-					v = strings.TrimSpace(v)
-					ok = strings.Trim(v, "0.") != "" || v == ""
+					ok = nonzeroQ(strings.TrimSpace(v))
 				}
 			}
 			if spec > best || ok {
@@ -200,17 +199,83 @@ func acceptsJSON(fields []string) bool {
 	return accepted
 }
 
+func nonzeroQ(v string) bool {
+	whole, frac, _ := strings.Cut(v, ".")
+	if len(frac) > 3 || strings.Trim(frac, "0123456789") != "" {
+		return false
+	}
+	switch whole {
+	case "0", "":
+		return strings.Trim(frac, "0") != ""
+	case "1":
+		return strings.Trim(frac, "0") == ""
+	}
+	return false
+}
+
 func isJSONMediaType(ct string) bool {
 	if ct == "application/json" {
 		return true
 	}
-	mt, _, _ := strings.Cut(ct, ";")
-	mt = strings.TrimSpace(mt)
-	if strings.EqualFold(mt, "application/json") {
-		return true
+	mt, params := ct, ""
+	if i := strings.IndexByte(ct, ';'); i >= 0 {
+		mt, params = ct[:i], ct[i:]
 	}
-	slash := strings.IndexByte(mt, '/')
-	return slash > 0 && len(mt) > slash+len("+json") && strings.EqualFold(mt[len(mt)-len("+json"):], "+json")
+	typ, sub, _ := strings.Cut(strings.Trim(mt, " \t"), "/")
+	if !isToken(typ) || !isToken(sub) || !validParams(params) {
+		return false
+	}
+	return strings.EqualFold(typ, "application") && strings.EqualFold(sub, "json") ||
+		len(sub) > len("+json") && strings.EqualFold(sub[len(sub)-len("+json"):], "+json")
+}
+
+func validParams(s string) bool {
+	for {
+		s = strings.TrimLeft(s, " \t")
+		if s == "" {
+			return true
+		}
+		if s[0] != ';' {
+			return false
+		}
+		s = strings.TrimLeft(s[1:], " \t")
+		if s == "" || s[0] == ';' {
+			continue
+		}
+		i := 0
+		for i < len(s) && isTokenChar(s[i]) {
+			i++
+		}
+		if i == 0 || i == len(s) || s[i] != '=' {
+			return false
+		}
+		s = s[i+1:]
+		if s != "" && s[0] == '"' {
+			i = 1
+			for i < len(s) && s[i] != '"' {
+				if s[i] == '\\' {
+					i++
+				}
+				if i >= len(s) || s[i] < ' ' && s[i] != '\t' || s[i] == 0x7f {
+					return false
+				}
+				i++
+			}
+			if i >= len(s) {
+				return false
+			}
+			s = s[i+1:]
+			continue
+		}
+		i = 0
+		for i < len(s) && isTokenChar(s[i]) {
+			i++
+		}
+		if i == 0 {
+			return false
+		}
+		s = s[i:]
+	}
 }
 
 func (p *plan) writeOutput(w http.ResponseWriter, r *http.Request, out reflect.Value, e *encodeState) {

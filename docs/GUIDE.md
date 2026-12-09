@@ -215,14 +215,15 @@ Each of these is answered with a [problem](#errors) that lists every error (up t
 | `400` | The JSON is malformed, or the body is missing. |
 | `406` | `Accept` excludes `application/json` on a route that answers with a body. |
 | `413` | The body is larger than `Config.MaxBody` (1 MiB by default). |
-| `415` | A body has no `Content-Type`, or one that is neither `application/json` nor `+json`. |
+| `415` | A body has no `Content-Type`, a malformed one (`application/json; charset`), or one that is neither `application/json` nor `+json`. |
 | `422` | The body breaks its schema. When a parameter is invalid too, the status is `400` and the errors of both are listed. |
 
 ### How values are read
 
 rally reads values strictly:
 
-- **JSON.** Unknown and duplicate properties are rejected, and names are case-sensitive. `null` is only accepted by a pointer without `omitempty`/`omitzero`.
+- **JSON.** Unknown and duplicate properties are rejected, and names are case-sensitive. `null` is only accepted by a pointer without `omitempty`/`omitzero`. Unicode noncharacters (`\uFFFE`, `\uFDD0`) are rejected, as I-JSON requires.
+- **Numbers.** A float that the Go type would store on an exclusive bound breaks it (`exclusiveMaximum:"1"` rejects `0.99999999999999999`). A non-zero number the type stores as 0 (`1e-400`) or cannot hold is a `format` error.
 - **Timestamps** are RFC 3339.
 - **Query strings.** `+` is a space, and `;` is data: `?a=1;b=2` is `a` = `1;b=2`.
 

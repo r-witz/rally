@@ -63,6 +63,19 @@ var jsonImplementationDefined = map[string]bool{
 	"i_structure_UTF-8_BOM_empty_object.json": false,
 }
 
+// jsonNoncharacters are y_ documents the profile rejects: RFC 7493 §2.1
+// says I-JSON MUST NOT contain Unicode noncharacters, escaped or not.
+var jsonNoncharacters = map[string]bool{
+	"y_string_escaped_noncharacter.json":         true,
+	"y_string_last_surrogates_1_and_2.json":      true,
+	"y_string_nonCharacterInUTF-8_U+10FFFF.json": true,
+	"y_string_nonCharacterInUTF-8_U+FFFF.json":   true,
+	"y_string_unicode_U+10FFFE_nonchar.json":     true,
+	"y_string_unicode_U+1FFFE_nonchar.json":      true,
+	"y_string_unicode_U+FDD0_nonchar.json":       true,
+	"y_string_unicode_U+FFFE_nonchar.json":       true,
+}
+
 func TestJSONTestSuite(t *testing.T) {
 	api := rally.New(rally.Config{Title: "T", Version: "1"})
 	api.Group().Route(http.MethodPost, "/doc", func(context.Context, struct {
@@ -82,7 +95,7 @@ func TestJSONTestSuite(t *testing.T) {
 		var want bool
 		switch name[0] {
 		case 'y':
-			want = true
+			want = !jsonNoncharacters[name]
 		case 'n':
 			want = false
 		case 'i':
