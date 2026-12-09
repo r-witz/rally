@@ -208,3 +208,68 @@ type cookiesOutput struct {
 	Cookies []*http.Cookie `header:"Set-Cookie" description:"The session."`
 	ETag    string         `header:"ETag"`
 }
+
+func TestResponseHeaderValues(t *testing.T) {
+	type out struct {
+		Loc string `header:"Location"`
+		N   int    `json:"n"`
+	}
+	for _, v := range []string{"/a\r\nX-Evil: 1", "a\x00b", " padded", "padded\t", "\x01a", "a\x7f", "a\x1fb"} {
+		api := newAPI()
+		api.Group().Route(http.MethodGet, "/r", returns(out{Loc: v}, nil))
+		w := do(api, http.MethodGet, "/r", "")
+		if w.Code != http.StatusInternalServerError || w.Header().Get("Location") != "" {
+			t.Errorf("%q: %d Location=%q", v, w.Code, w.Header().Get("Location"))
+		}
+	}
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/r", returns(out{Loc: "/café?a=1\tb c"}, nil))
+	if w := do(api, http.MethodGet, "/r", ""); w.Code != http.StatusOK {
+		t.Errorf("valid value: %d", w.Code)
+	}
+}
+
+func TestSetCookieRules(t *testing.T) {
+	for _, c := range []struct {
+		cookie *http.Cookie
+		why    string
+	}{
+		{&http.Cookie{Name: "a", Value: "b", SameSite: http.SameSiteNoneMode}, "SameSite=None needs Secure"},
+		{&http.Cookie{Name: "a", Value: "b", SameSite: http.SameSite(99)}, "unknown SameSite value"},
+		{&http.Cookie{Name: "a", Value: "b", SameSite: http.SameSite(-1)}, "unknown SameSite value"},
+		{&http.Cookie{Name: "__Secure-a", Value: "b"}, "a __Secure- cookie needs Secure"},
+		{&http.Cookie{Name: "__Secure-", Value: "b"}, "a __Secure- cookie needs Secure"},
+		{&http.Cookie{Name: "__Host-a", Value: "b", Secure: true, Path: "/", Domain: "example.com"}, "a __Host- cookie needs"},
+		{&http.Cookie{Name: "__Host-a", Value: "b", Secure: true}, "a __Host- cookie needs"},
+		{&http.Cookie{Name: "a", Value: "b", Raw: "a=b"}, "only set on parsed cookies"},
+		{&http.Cookie{Name: "a", Value: "b", Unparsed: []string{"x"}}, "only set on parsed cookies"},
+		{&http.Cookie{Name: "a", Value: "b", SameSite: http.SameSiteNoneMode, Secure: true}, ""},
+		{&http.Cookie{Name: "__Host-a", Value: "b", Secure: true, Path: "/"}, ""},
+	} {
+		logs := captureLogs(t)
+		api := newAPI()
+		api.Group().Route(http.MethodGet, "/s", returns(struct {
+			C []*http.Cookie `header:"Set-Cookie"`
+		}{[]*http.Cookie{c.cookie}}, nil))
+		w := do(api, http.MethodGet, "/s", "")
+		if c.why == "" {
+			if w.Code != http.StatusNoContent || w.Header().Get("Set-Cookie") == "" {
+				t.Errorf("%s: %d %q", c.cookie.Name, w.Code, w.Header().Get("Set-Cookie"))
+			}
+			continue
+		}
+		if w.Code != http.StatusInternalServerError || w.Header().Get("Set-Cookie") != "" || !strings.Contains(logs.String(), c.why) {
+			t.Errorf("%+v: %d %q, log %q", c.cookie, w.Code, w.Header().Get("Set-Cookie"), logs)
+		}
+	}
+}
+
+func TestInvalidMapKeyInResponse(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/m", returns(struct {
+		M map[string]int `json:"m"`
+	}{map[string]int{"a\xff": 1, "a\xfe": 2}}, nil))
+	if w := do(api, http.MethodGet, "/m", ""); w.Code != http.StatusInternalServerError {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}

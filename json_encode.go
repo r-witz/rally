@@ -277,6 +277,9 @@ func mapEncoder(t reflect.Type, elem encFunc) encFunc {
 		for i := 0; m.iter.Next(); i++ {
 			m.key.SetIterKey(&m.iter)
 			m.keys[i] = m.key.String()
+			if !utf8.ValidString(m.keys[i]) {
+				e.fail(fmt.Errorf("json: invalid UTF-8 in map key %q", m.keys[i]))
+			}
 			m.vals.Index(i).SetIterValue(&m.iter)
 			m.order[i] = i
 		}
@@ -379,13 +382,18 @@ func (s *structEnc) encode(e *encodeState, v reflect.Value) {
 	e.buf = append(e.buf, '}')
 }
 
+func omitsEmpty(t reflect.Type) bool {
+	k := t.Kind()
+	return k >= reflect.Bool && k <= reflect.Float64 || k == reflect.String || k == reflect.Slice || k == reflect.Map || k == reflect.Pointer
+}
+
 func omitFunc(f *field) func(v reflect.Value) bool {
 	var empty, zero func(reflect.Value) bool
 	if f.omitEmpty {
 		switch k := f.typ.Kind(); {
 		case k == reflect.String || k == reflect.Slice || k == reflect.Map:
 			empty = func(v reflect.Value) bool { return v.Len() == 0 }
-		case k >= reflect.Bool && k <= reflect.Float64 || k == reflect.Pointer:
+		case omitsEmpty(f.typ):
 			empty = reflect.Value.IsZero
 		}
 	}

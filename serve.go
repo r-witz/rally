@@ -220,6 +220,13 @@ func (p *plan) writeOutput(w http.ResponseWriter, r *http.Request, out reflect.V
 			return
 		}
 	}
+	for i := range p.headers {
+		hw := &p.headers[i]
+		if v := fieldByIndex(out, hw.index).String(); !validHeaderValue(v) {
+			writeError(w, r, fmt.Errorf("invalid value %q for response header %s", v, hw.key))
+			return
+		}
+	}
 	if p.setCookie != nil && !p.writeCookies(w, r, out) {
 		return
 	}
@@ -244,6 +251,41 @@ func (p *plan) writeOutput(w http.ResponseWriter, r *http.Request, out reflect.V
 	_, _ = w.Write(e.buf)
 }
 
+func validHeaderValue(v string) bool {
+	if v != "" && (v[0] == ' ' || v[0] == '\t' || v[len(v)-1] == ' ' || v[len(v)-1] == '\t') {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if c := v[i]; c < ' ' && c != '\t' || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func checkCookie(c *http.Cookie) error {
+	var why string
+	switch {
+	case c.SameSite < 0 || c.SameSite > http.SameSiteNoneMode:
+		why = "unknown SameSite value"
+	case c.SameSite == http.SameSiteNoneMode && !c.Secure:
+		why = "SameSite=None needs Secure"
+	case hasPrefixFold(c.Name, "__Secure-") && !c.Secure:
+		why = "a __Secure- cookie needs Secure"
+	case hasPrefixFold(c.Name, "__Host-") && (!c.Secure || c.Domain != "" || c.Path != "/"):
+		why = "a __Host- cookie needs Secure, Path=/ and no Domain"
+	case c.Raw != "" || c.RawExpires != "" || len(c.Unparsed) > 0:
+		why = "Raw, RawExpires and Unparsed are only set on parsed cookies, and String ignores them"
+	default:
+		return nil
+	}
+	return fmt.Errorf("invalid cookie %q in Set-Cookie: %s", c.Name, why)
+}
+
+func hasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+}
+
 func (p *plan) writeCookies(w http.ResponseWriter, r *http.Request, out reflect.Value) bool {
 	cookies, _ := reflect.TypeAssert[[]*http.Cookie](fieldByIndex(out, p.setCookie))
 	lines := make([]string, len(cookies))
@@ -256,6 +298,8 @@ func (p *plan) writeCookies(w http.ResponseWriter, r *http.Request, out reflect.
 			err = fmt.Errorf("invalid cookie %q in Set-Cookie: %w", c.Name, c.Valid())
 		case strings.ContainsAny(c.Value, " ,"):
 			err = fmt.Errorf("invalid cookie %q in Set-Cookie: a space or a comma in the value is not a cookie-octet (RFC 6265 §4.1.1)", c.Name)
+		default:
+			err = checkCookie(c)
 		}
 		if err != nil {
 			writeError(w, r, err)

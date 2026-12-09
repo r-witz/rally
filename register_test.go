@@ -463,6 +463,12 @@ func TestRegistrationPanics(t *testing.T) {
 		{"list default with a space", "list item \" b\" of", routeInput[struct {
 			L []string `query:"l" default:"a, b"`
 		}]},
+		{"Content-Type response header", "rally or net/http sets it", routeOutput[struct {
+			C string `header:"Content-Type"`
+		}]},
+		{"Content-Length response header", "rally or net/http sets it", routeOutput[struct {
+			C string `header:"content-length"`
+		}]},
 		{"Trailer header parameter", "into Request.Trailer", routeInput[struct {
 			H string `header:"Trailer"`
 		}]},
@@ -487,12 +493,18 @@ func TestRegistrationPanics(t *testing.T) {
 		{"unexported json field", "is unexported, so its json tag has no effect", func(*API) {
 			fieldsOf(reflect.StructOf([]reflect.StructField{{Name: "n", PkgPath: "rally", Type: reflect.TypeFor[int](), Tag: `json:"n"`}}))
 		}},
+		{"omitempty on a time in a response", "omitempty never omits a time.Time", routeOutput[struct {
+			T time.Time `json:"t,omitempty"`
+		}]},
 		{"query list of pointers", "is a list of pointers", routeInput[struct {
 			L []*int `query:"l" default:""`
 		}]},
 		{"pattern without a table", "cells", routeBody[struct {
 			S string `json:"s" pattern:"^(\\w+ ?){300}$"`
 		}]},
+		{"HEAD with a body", "a HEAD response has no body", func(api *API) {
+			api.Group().Route(http.MethodHead, "/x", handle[struct{}, sBody])
+		}},
 		{"empty list default item", "list item \"\" of", routeInput[struct {
 			L []string `query:"l" default:"a,,b"`
 		}]},
@@ -613,6 +625,49 @@ type sBody struct {
 	S string `json:"s"`
 }
 
+func TestFailedRegistrationLeavesNoTrace(t *testing.T) {
+	api := newAPI()
+	g := api.Group()
+	before := string(api.OpenAPI())
+	func() {
+		defer func() { _ = recover() }()
+		g.Route(http.MethodPost, "/leftover", handle[leftoverIn, struct {
+			C string `header:"Content-Type"`
+		}])
+	}()
+	if after := string(api.OpenAPI()); after != before {
+		t.Errorf("document changed: %s", after)
+	}
+	g.Errors(Error(http.StatusConflict, "taken"))
+}
+
+type leftoverIn struct {
+	N int `json:"n"`
+}
+
+func TestFailedRegistrationKeepsEarlierRoutes(t *testing.T) {
+	api := newAPI()
+	g := api.Group()
+	type kept struct {
+		K int `json:"k"`
+	}
+	g.Route(http.MethodPost, "/kept", handle[kept, struct{}])
+	func() {
+		defer func() { _ = recover() }()
+		g.Route(http.MethodPost, "/leftover", handle[leftoverIn, struct {
+			C string `header:"Content-Type"`
+		}])
+	}()
+	type leftoverIn struct {
+		Other string `json:"other"`
+	}
+	g.Route(http.MethodPost, "/again", handle[leftoverIn, struct{}])
+	doc := string(api.OpenAPI())
+	if !strings.Contains(doc, `"kept":{`) || !strings.Contains(doc, `"other"`) {
+		t.Errorf("schemas lost: %s", doc)
+	}
+}
+
 func TestEmptyJSONOption(t *testing.T) {
 	defer func() {
 		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "empty json option") {
@@ -622,4 +677,20 @@ func TestEmptyJSONOption(t *testing.T) {
 	routeBody[struct {
 		A *int `json:"a,omitempty,"`
 	}](newAPI())
+}
+
+func TestOmitEmptyOnResponseKinds(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/o", returns(struct {
+		B bool           `json:"b,omitempty"`
+		I int8           `json:"i,omitempty"`
+		F float64        `json:"f,omitempty"`
+		S string         `json:"s,omitempty"`
+		L []int          `json:"l,omitempty"`
+		M map[string]int `json:"m,omitempty"`
+		P *int           `json:"p,omitempty"`
+	}{}, nil))
+	if w := do(api, http.MethodGet, "/o", ""); w.Body.String() != "{}" {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
 }
