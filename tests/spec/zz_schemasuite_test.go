@@ -12,7 +12,7 @@ type s0004 struct {
 }
 
 type s0082V struct {
-	F0 int64 `json:"foo,omitempty"`
+	F0 *int64 `json:"foo,omitempty"`
 }
 
 type s0082 struct {
@@ -20,7 +20,7 @@ type s0082 struct {
 }
 
 type s0083V struct {
-	F0 string `json:"bar,omitempty" minLength:"4"`
+	F0 *string `json:"bar,omitempty" minLength:"4"`
 }
 
 type s0083 struct {
@@ -28,7 +28,7 @@ type s0083 struct {
 }
 
 type s0084V struct {
-	F0 float64 `json:"alpha,omitempty" maximum:"3"`
+	F0 *float64 `json:"alpha,omitempty" maximum:"3"`
 }
 
 type s0084 struct {
@@ -287,8 +287,8 @@ type s0335 struct {
 }
 
 type s0342V struct {
-	F0 string `json:"bar,omitempty"`
-	F1 int64  `json:"foo,omitempty"`
+	F0 *string `json:"bar,omitempty"`
+	F1 *int64  `json:"foo,omitempty"`
 }
 
 type s0342 struct {
@@ -296,11 +296,11 @@ type s0342 struct {
 }
 
 type s0347VP2 struct {
-	F0 string `json:"length,omitempty"`
+	F0 *string `json:"length,omitempty"`
 }
 
 type s0360V struct {
-	F0 string `json:"$ref,omitempty"`
+	F0 *string `json:"$ref,omitempty"`
 }
 
 type s0360 struct {

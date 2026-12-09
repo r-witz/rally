@@ -65,6 +65,14 @@ func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embed
 		r.claims[t] = typeUse{r.input, route}
 	}
 	for _, f := range fieldsOf(t) {
+		where := t.String() + "." + f.goName
+		if k := kindOf(f.typ); r.input && (f.omitEmpty || f.omitZero) && f.def == nil && k != kindPointer && k != kindSlice && k != kindMap {
+			opt := "omitempty"
+			if f.omitZero {
+				opt = "omitzero"
+			}
+			panic(fmt.Errorf("rally: %s is optional (%s) but a %s cannot say it is absent: make it a *%s, or give it a default", where, opt, f.typ, f.typ))
+		}
 		responseOnly := !r.input && len(f.index) == 1 && (t.Name() != "" || !embedded)
 		if responseOnly && f.def != nil {
 			panic(fmt.Errorf("rally: the default of %s.%s has no effect: %s is only used in responses", t, f.goName, t))
@@ -72,7 +80,7 @@ func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embed
 		if responseOnly && (withoutEnum(f.rules) != nil || withoutEnum(f.items) != nil) {
 			panic(fmt.Errorf("rally: the validation tags of %s.%s have no effect: %s is only used in responses, where only enum is checked", t, f.goName, t))
 		}
-		r.claimBody(f.typ, route, t.String()+"."+f.goName, sizeBounded(f.rules), embedded || len(f.index) > 1, false)
+		r.claimBody(f.typ, route, where, sizeBounded(f.rules), embedded || len(f.index) > 1, false)
 	}
 }
 
