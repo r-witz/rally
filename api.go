@@ -2,11 +2,16 @@ package rally
 
 import (
 	"encoding/json"
+	"fmt"
 	"html"
+	"maps"
 	"net/http"
+	"path"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // Config configures an API and the top of its OpenAPI document.
@@ -48,6 +53,11 @@ type core struct {
 
 	operationIDs map[string]string
 	templates    map[string]string
+	tails        map[string]bool
+	redirects    bool
+
+	served atomic.Bool
+	spec   []byte
 }
 
 var registration sync.Mutex
@@ -73,7 +83,7 @@ func New(config Config) *API {
 	for _, url := range config.Servers {
 		doc.Servers = append(doc.Servers, server{URL: url})
 	}
-	c := &core{mux: http.NewServeMux(), config: config, registry: reg, doc: doc, operationIDs: map[string]string{}, templates: map[string]string{}}
+	c := &core{mux: http.NewServeMux(), config: config, registry: reg, doc: doc, operationIDs: map[string]string{}, templates: map[string]string{}, tails: map[string]bool{}}
 	if config.Docs {
 		c.mux.HandleFunc("GET "+openAPIPath, c.serveSpec)
 		c.mux.Handle("GET "+docsPath, docsHandler(config.Title, openAPIPath[1:]))
@@ -82,8 +92,80 @@ func New(config Config) *API {
 	return &API{core: c}
 }
 
-// ServeHTTP serves a request.
-func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.core.mux.ServeHTTP(w, r) }
+// ServeHTTP serves a request. The first request freezes the API: adding
+// routes, or calling Status, Errors, Doc or Deprecated, then panics.
+func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	c := a.core
+	if !c.served.Load() {
+		c.freeze()
+	}
+	if mayBeUnclean(r.URL.Path) {
+		if p := r.URL.EscapedPath(); cleanPath(p) != p {
+			writeProblem(w, errNoRoute)
+			return
+		}
+	}
+	if r.URL.Path == "" && r.Method != http.MethodConnect {
+		u := *r.URL
+		u.Path = "/"
+		r = r.WithContext(r.Context())
+		r.URL = &u
+	}
+	if c.redirects && !strings.HasSuffix(r.URL.Path, "/") {
+		if h, _ := c.mux.Handler(r); reflect.TypeOf(h) == redirectType {
+			writeProblem(w, errNoRoute)
+			return
+		}
+	}
+	c.mux.ServeHTTP(w, r)
+}
+
+var redirectType = reflect.TypeOf(http.RedirectHandler("/", http.StatusTemporaryRedirect))
+
+func (c *core) freeze() {
+	registration.Lock()
+	defer registration.Unlock()
+	if !c.served.Load() {
+		for pattern := range c.tails {
+			if slices.Contains(slices.Collect(maps.Values(c.operationIDs)), pattern) {
+				continue
+			}
+			c.tails[pattern] = c.handleTail(pattern)
+			c.redirects = c.redirects || !c.tails[pattern]
+		}
+		c.spec = c.marshalDoc()
+		c.served.Store(true)
+	}
+}
+
+func (c *core) handleTail(pattern string) (handled bool) {
+	defer func() { _ = recover() }()
+	c.mux.HandleFunc(pattern, func(w http.ResponseWriter, _ *http.Request) { writeProblem(w, errNoRoute) })
+	return true
+}
+
+func (c *core) checkNotServed(what string) {
+	if c.served.Load() {
+		panic(fmt.Errorf("rally: %s: the API has already served a request: add routes and call Status, Errors, Doc and Deprecated before serving", what))
+	}
+}
+
+func mayBeUnclean(p string) bool {
+	for i := 1; i < len(p); i++ {
+		if p[i-1] == '/' && (p[i] == '/' || p[i] == '.') {
+			return true
+		}
+	}
+	return false
+}
+
+func cleanPath(p string) string {
+	np := path.Clean(p)
+	if strings.HasSuffix(p, "/") && np != "/" {
+		np += "/"
+	}
+	return np
+}
 
 // Group returns a group, on which routes are added. The routes of a group
 // share its errors.
@@ -93,11 +175,18 @@ func (a *API) Group() *Group { return &Group{core: a.core} }
 // and check it in CI. Registration checks every value the document holds:
 // OpenAPI panics only on a bug in rally, or on types nested thousands of
 // levels deep, past what encoding/json writes.
-func (a *API) OpenAPI() []byte { return a.core.openAPI() }
+func (a *API) OpenAPI() []byte { return slices.Clone(a.core.openAPI()) }
 
 func (c *core) openAPI() []byte {
+	if c.served.Load() {
+		return c.spec
+	}
 	registration.Lock()
 	defer registration.Unlock()
+	return c.marshalDoc()
+}
+
+func (c *core) marshalDoc() []byte {
 	b, err := json.Marshal(c.doc)
 	if err != nil {
 		panic(err)
@@ -115,12 +204,12 @@ func (c *core) notFound(w http.ResponseWriter, r *http.Request) {
 	probe := *r
 	for _, m := range methods {
 		probe.Method = m
-		if _, p := c.mux.Handler(&probe); p != "" && p != "/" {
+		if _, p := c.mux.Handler(&probe); p != "" && !strings.HasPrefix(p, "/") && !c.tails[p] {
 			allowed = append(allowed, m)
 		}
 	}
 	if len(allowed) == 0 {
-		writeProblem(w, newProblem(http.StatusNotFound, "notFound"))
+		writeProblem(w, errNoRoute)
 		return
 	}
 	if !slices.Contains(allowed, http.MethodOptions) {

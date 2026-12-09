@@ -157,11 +157,54 @@ func TestExclusiveBoundsAndMultipleOf(t *testing.T) {
 		`{"i":1,"u":0,"f":0.1,"m":{}}`:                           {"body/i: exclusiveMinimum 1.5", "body/i: multipleOf 2", "body/u: exclusiveMinimum 0", "body/f: exclusiveMinimum 0.1", "body/m: minProperties 1"},
 		`{"i":10,"u":1,"f":1,"m":{"a":1,"b":2,"c":3}}`:           {"body/i: exclusiveMaximum 10", "body/f: exclusiveMaximum 1", "body/m: maxProperties 2"},
 		`{"i":3,"u":1,"f":0.25,"m":{"a":1}}`:                     {"body/i: multipleOf 2", "body/f: multipleOf 0.1"},
-		`{"i":2,"u":1,"f":0.1000000000000000000001,"m":{"a":1}}`: {"body/f: multipleOf 0.1"},
+		`{"i":2,"u":1,"f":0.1000000000000000000001,"m":{"a":1}}`: {"body/f: exclusiveMinimum 0.1", "body/f: multipleOf 0.1"},
 	} {
 		_, errs, err := ourDecode[s](t, in)
 		if err != nil || !slices.Equal(describe(errs), want) {
 			t.Errorf("%s:\n got %q\nwant %q (%v)", in, describe(errs), want, err)
 		}
+	}
+}
+
+func TestIntegerOutsideTypeReportsTagBound(t *testing.T) {
+	api := newAPI()
+	routeBody[struct {
+		A int8 `json:"a" maximum:"100" minimum:"-100"`
+	}](api)
+	for body, want := range map[string]string{
+		`{"a":101}`:  "body/a: maximum 100",
+		`{"a":200}`:  "body/a: maximum 100",
+		`{"a":-200}`: "body/a: minimum -100",
+	} {
+		if got := problems(do(api, http.MethodPost, "/x", body)); !slices.Equal(got, []string{want}) {
+			t.Errorf("%s: %q, want %q", body, got, want)
+		}
+	}
+}
+
+func TestUniqueItemsOnlyOnValidItems(t *testing.T) {
+	api := newAPI()
+	routeBody[struct {
+		I []int `json:"i" maxItems:"5" uniqueItems:"true"`
+	}](api)
+	if got := problems(do(api, http.MethodPost, "/x", `{"i":[1.5,2.5]}`)); hasCode(got, "uniqueItems") {
+		t.Errorf("uniqueItems reported on invalid items: %q", got)
+	}
+	api = newAPI()
+	api.Group().Route(http.MethodGet, "/q", handle[struct {
+		L []int `query:"l" uniqueItems:"true" default:""`
+	}, struct{}])
+	if got := problems(do(api, http.MethodGet, "/q?l=x&l=y", "")); hasCode(got, "uniqueItems") {
+		t.Errorf("query: uniqueItems reported on invalid items: %q", got)
+	}
+}
+
+func TestPatternReportedWithMinLength(t *testing.T) {
+	api := newAPI()
+	routeBody[struct {
+		S string `json:"s" minLength:"5" pattern:"^[a-z]+$"`
+	}](api)
+	if got := problems(do(api, http.MethodPost, "/x", `{"s":"AB"}`)); !hasCode(got, "pattern") {
+		t.Errorf("pattern not reported: %q", got)
 	}
 }

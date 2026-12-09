@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 type paramIn uint8
@@ -57,6 +56,9 @@ func paramLocation(f reflect.StructField) (in paramIn, name string) {
 func newParamBinder(r *Route, f reflect.StructField, index []int) (paramBinder, *param) {
 	in, name := paramLocation(f)
 	where := fmt.Sprintf("%s parameter %q of %s", inNames[in], name, r.route)
+	if name == "" {
+		panic(fmt.Errorf("rally: %s needs a name", where))
+	}
 	if !f.IsExported() {
 		panic(fmt.Errorf("rally: %s is the unexported field %s, which rally cannot set: export it", where, f.Name))
 	}
@@ -84,9 +86,15 @@ func newParamBinder(r *Route, f reflect.StructField, index []int) (paramBinder, 
 		if in != inQuery {
 			panic(fmt.Errorf("rally: %s: only query parameters can be lists", where))
 		}
+		if t.Elem().Kind() == reflect.Pointer {
+			panic(fmt.Errorf("rally: %s is a list of pointers, but a query string cannot say null: use []%s", where, t.Elem().Elem()))
+		}
 		b.many = sliceParamSetter(rules, paramSetter(where, t.Elem(), items))
 	} else {
 		b.one = paramSetter(where, t, rules)
+	}
+	if k := kindOf(t); in == inPath && (k == kindString || k == kindText) && s.MinLength == nil {
+		s.MinLength = new(1)
 	}
 	b.def, b.hasDef = f.Tag.Lookup("default")
 	b.required = in == inPath || !b.hasDef && kindOf(t) != kindPointer
@@ -120,6 +128,7 @@ func (b *paramBinder) staticValue(t reflect.Type, where, name, s string) json.Ra
 type queryValue struct {
 	s     string
 	ok    bool
+	bad   bool
 	items []string
 }
 
@@ -136,10 +145,16 @@ func (p *plan) bindParams(d *decodeState, r *http.Request, in reflect.Value) {
 		present := false
 		switch b.in {
 		case inPath:
-			s = r.PathValue(b.name)
-			present = s != ""
+			if s = r.PathValue(b.name); s == "" {
+				d.emptyPath = true
+				continue
+			}
+			present = true
 		case inQuery:
 			if query != nil {
+				if query[i].bad {
+					continue
+				}
 				s, present, items = query[i].s, query[i].ok, query[i].items
 			}
 		case inHeader:
@@ -154,8 +169,13 @@ func (p *plan) bindParams(d *decodeState, r *http.Request, in reflect.Value) {
 		case inCookie:
 			v := r.Header["Cookie"]
 			n := len(v)
+			malformed := false
 			if n == 1 {
-				s, n = findCookie(v[0], b.name)
+				s, n, malformed = findCookie(v[0], b.name)
+			}
+			if malformed {
+				d.addErr("syntax", "")
+				continue
 			}
 			if n > 1 {
 				d.addErr("duplicate", "")
@@ -165,6 +185,10 @@ func (p *plan) bindParams(d *decodeState, r *http.Request, in reflect.Value) {
 				d.addErr("syntax", "")
 				continue
 			}
+		}
+		if present && (b.in == inPath || b.in == inHeader) && !validText(s) {
+			d.addErr("syntax", "")
+			continue
 		}
 		if !present {
 			if !b.hasDef {
@@ -213,6 +237,7 @@ func (p *plan) parseQuery(d *decodeState, raw string) []queryValue {
 		s, ok := unescapeQuery(d, v)
 		switch {
 		case !ok:
+			values[i].ok, values[i].bad = true, true
 		case p.params[i].many != nil:
 			values[i].ok = true
 			values[i].items = append(values[i].items, s)
@@ -236,14 +261,14 @@ func (p *plan) queryParam(rawKey string) int {
 
 func unescapeQuery(d *decodeState, s string) (string, bool) {
 	u, err := url.QueryUnescape(s)
-	if err != nil || !utf8.ValidString(u) {
+	if err != nil || !validText(u) {
 		d.addErr("syntax", "")
 		return "", false
 	}
 	return u, true
 }
 
-var movedHeaders = map[string]string{"Host": "Host", "Transfer-Encoding": "TransferEncoding"}
+var movedHeaders = map[string]string{"Host": "Host", "Transfer-Encoding": "TransferEncoding", "Trailer": "Trailer"}
 
 func checkHeaderName(name, where string) string {
 	if !isToken(name) {
@@ -253,20 +278,31 @@ func checkHeaderName(name, where string) string {
 }
 
 func isToken(name string) bool {
-	return name != "" && !strings.ContainsFunc(name, func(c rune) bool {
-		return !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.ContainsRune("!#$%&'*+-.^_`|~", c))
-	})
+	for i := range len(name) {
+		if !isTokenChar(name[i]) {
+			return false
+		}
+	}
+	return name != ""
 }
 
-func findCookie(header, name string) (value string, n int) {
+func isTokenChar(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0
+}
+
+func findCookie(header, name string) (value string, n int, malformed bool) {
 	for header != "" {
 		var pair string
 		pair, header, _ = strings.Cut(header, ";")
-		if k, v, ok := strings.Cut(strings.TrimSpace(pair), "="); ok && k == name {
+		k, v, ok := strings.Cut(strings.TrimSpace(pair), "=")
+		switch {
+		case ok && k == name:
 			value, n = v, n+1
+		case strings.TrimSpace(k) == name:
+			malformed = true
 		}
 	}
-	return value, n
+	return value, n, malformed
 }
 
 func validCookieValue(v string) bool {
@@ -355,7 +391,7 @@ func paramSetter(where string, t reflect.Type, r *rules) func(d *decodeState, s 
 	case kindUint:
 		return intParamSetter(newIntSetter[uint64](t, r))
 	case kindFloat:
-		f := &floatSetter{bits: t.Bits(), rules: numberRules(r)}
+		f := newFloatSetter(t, r)
 		return func(d *decodeState, s string, v reflect.Value) {
 			if _, ok := parseDecimal(s); !ok || !f.set(d, []byte(s), v) {
 				d.addErr("type", `"number"`)
@@ -390,6 +426,7 @@ func sliceParamSetter(r *rules, elem func(*decodeState, string, reflect.Value)) 
 		}
 		v.Grow(len(values))
 		v.SetLen(len(values))
+		errs := len(d.errs)
 		for i, s := range values {
 			if len(d.errs) == maxErrors {
 				break
@@ -400,7 +437,7 @@ func sliceParamSetter(r *rules, elem func(*decodeState, string, reflect.Value)) 
 			d.addErr("maxItems", r.expMaxItems)
 		}
 		if r != nil {
-			r.checkArray(d, v)
+			r.checkArray(d, v, len(d.errs) == errs)
 		}
 	}
 }

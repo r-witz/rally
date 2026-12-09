@@ -117,13 +117,18 @@ func TestMoreEdges(t *testing.T) {
 		inner
 		A int `json:"a"`
 	}
-	if v, errs, err := ourDecode[outer](t, `{"a":2}`); err != nil || len(errs) > 0 || v.A != 2 || v.inner.A != 0 {
-		t.Errorf("shallower field wins: %+v %v %v", v, errs, err)
-	}
 	func() {
 		defer func() {
-			if r := recover(); r != nil {
-				t.Errorf("malformed tag: %v", r)
+			if r := recover(); r == nil {
+				t.Error("a shadowed field: no panic")
+			}
+		}()
+		fieldsOf(reflect.TypeFor[outer]())
+	}()
+	func() {
+		defer func() {
+			if r := recover(); r == nil {
+				t.Error("malformed tag: no panic")
 			}
 		}()
 		checkTags("T.F", `json:"f" bad`, fieldTags)

@@ -51,6 +51,7 @@ type decodeState struct {
 	query   []queryValue
 
 	pointerBytes int
+	emptyPath    bool
 }
 
 func (d *decodeState) decode(dec decFunc, data []byte, v reflect.Value, in string) (err error) {
@@ -63,6 +64,7 @@ func (d *decodeState) decode(dec decFunc, data []byte, v reflect.Value, in strin
 			case *jsonSyntaxError:
 				err = e
 			case tooManyErrors:
+				err = d.checkSyntax()
 			default:
 				panic(r)
 			}
@@ -70,6 +72,26 @@ func (d *decodeState) decode(dec decFunc, data []byte, v reflect.Value, in strin
 	}()
 	d.beginValue()
 	dec(d, v)
+	d.skipWS()
+	if d.pos < len(d.buf) {
+		d.syntaxErr("unexpected data after top-level value")
+	}
+	return nil
+}
+
+func (d *decodeState) checkSyntax() (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			e, ok := r.(*jsonSyntaxError)
+			if !ok {
+				panic(r)
+			}
+			err = e
+		}
+	}()
+	d.pos, d.depth = 0, 0
+	d.beginValue()
+	d.skipValue()
 	d.skipWS()
 	if d.pos < len(d.buf) {
 		d.syntaxErr("unexpected data after top-level value")
@@ -199,10 +221,16 @@ func (d *decodeState) scanString() ([]byte, bool) {
 					if i+1 >= len(buf) || buf[i] != '\\' || buf[i+1] != 'u' {
 						d.syntaxErr("invalid surrogate in string")
 					}
-					if r2 := hex4(buf[i+2:]); r2 < 0xDC00 || r2 > 0xDFFF {
+					r2 := hex4(buf[i+2:])
+					if r2 < 0xDC00 || r2 > 0xDFFF {
 						d.syntaxErr("invalid surrogate in string")
 					}
+					if isNoncharacter(utf16.DecodeRune(r, r2)) {
+						d.syntaxErr("noncharacter in string")
+					}
 					i += 6
+				case isNoncharacter(r):
+					d.syntaxErr("noncharacter in string")
 				}
 			default:
 				d.syntaxErr("invalid escape in string")
@@ -216,9 +244,30 @@ func (d *decodeState) scanString() ([]byte, bool) {
 				d.pos = i
 				d.syntaxErr("invalid UTF-8 in string")
 			}
+			if isNoncharacter(r) {
+				d.pos = i
+				d.syntaxErr("noncharacter in string")
+			}
 			i += size
 		}
 	}
+}
+
+func isNoncharacter(r rune) bool { return r >= 0xFDD0 && r <= 0xFDEF || r&0xFFFE == 0xFFFE }
+
+func validText(s string) bool {
+	for i := 0; i < len(s); {
+		if s[i] < utf8.RuneSelf {
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 || isNoncharacter(r) {
+			return false
+		}
+		i += size
+	}
+	return true
 }
 
 func special8(w uint64) uint64 {
@@ -388,11 +437,14 @@ func (d *decodeState) skipItems() {
 }
 
 func (d *decodeState) addErr(code string, exp rawJSON) {
-	if len(d.errs) < maxErrors {
-		pointer := d.pointer()
-		d.pointerBytes += len(pointer)
-		d.errs = append(d.errs, errorDetail{Code: code, Expected: exp, In: d.in, Pointer: pointer, Parameter: d.param})
+	if len(d.errs) == maxErrors || d.pointerBytes > maxPointerBytes {
+		return
 	}
+	pointer := d.pointer()
+	if d.pointerBytes += len(pointer); d.pointerBytes > maxPointerBytes && len(d.errs) > 0 {
+		return
+	}
+	d.errs = append(d.errs, errorDetail{Code: code, Expected: exp, In: d.in, Pointer: pointer, Parameter: d.param})
 	if d.inJSON && (len(d.errs) == maxErrors || d.pointerBytes > maxPointerBytes) {
 		panic(tooManyErrors{})
 	}
@@ -518,7 +570,7 @@ func intDecoder[T int64 | uint64](s *intSetter[T]) decFunc {
 }
 
 func floatDecoder(t reflect.Type, r *rules) decFunc {
-	s := &floatSetter{bits: t.Bits(), rules: numberRules(r)}
+	s := newFloatSetter(t, r)
 	return func(d *decodeState, v reflect.Value) {
 		if !isNumberStart(d.buf[d.pos]) {
 			d.mismatch(`"number"`)
@@ -679,6 +731,7 @@ func sliceDecoder(t reflect.Type, elem decFunc, r *rules) decFunc {
 		}
 		v.Set(empty)
 		n := 0
+		errs := len(d.errs)
 		if d.open(']') {
 			for {
 				if n == limit {
@@ -703,7 +756,7 @@ func sliceDecoder(t reflect.Type, elem decFunc, r *rules) decFunc {
 			v.SetLen(n)
 		}
 		if r != nil {
-			r.checkArray(d, v)
+			r.checkArray(d, v, len(d.errs) == errs)
 		}
 	}
 }

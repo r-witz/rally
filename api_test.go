@@ -3,7 +3,9 @@ package rally
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -51,8 +53,10 @@ func TestConfig(t *testing.T) {
 	if b := api.OpenAPI(); !strings.Contains(string(b), `"info":{"title":"Private","description":"About.","version":"1"},"servers":[{"url":"https://api.example.com/v1"}]`) {
 		t.Errorf("document: %s", b)
 	}
-	api.Group().Route(http.MethodGet, "/later", noop)
-	if b := api.OpenAPI(); !strings.Contains(string(b), "/later") {
+	unserved := newAPI()
+	unserved.OpenAPI()
+	unserved.Group().Route(http.MethodGet, "/later", noop)
+	if b := unserved.OpenAPI(); !strings.Contains(string(b), "/later") {
 		t.Error("a route registered after the document was rendered is missing from it")
 	}
 }
@@ -212,3 +216,179 @@ type item struct {
 }
 
 func getItem(_ context.Context, in itemID) (item, error) { return item(in), nil }
+
+func TestRestRoutesBesideWildcards(t *testing.T) {
+	rest := handle[struct {
+		P string `path:"p"`
+	}, struct{}]
+	sibling := handle[struct {
+		A string `path:"a"`
+	}, struct{}]
+	for _, restFirst := range []bool{true, false} {
+		api := newAPI()
+		if restFirst {
+			api.Group().Route(http.MethodGet, "/public/files/{p...}", rest)
+		}
+		api.Group().Route(http.MethodGet, "/{a}/files", sibling)
+		if !restFirst {
+			api.Group().Route(http.MethodGet, "/public/files/{p...}", rest)
+		}
+		for target, want := range map[string]int{"/public/files": 404, "/public/files/x": 204, "/other/files": 204} {
+			if w := do(api, http.MethodGet, target, ""); w.Code != want {
+				t.Errorf("rest first %v: %s: %d, want %d", restFirst, target, w.Code, want)
+			}
+		}
+	}
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/files/{p...}", rest)
+	api.Group().Route(http.MethodGet, "/files", returns(struct{}{}, nil))
+	if w := do(api, http.MethodGet, "/files", ""); w.Code != http.StatusNoContent {
+		t.Errorf("a route of its own on the rest's parent: %d", w.Code)
+	}
+}
+
+func TestRestRouteThatServeMuxRefuses(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/{org}/files/{p...}", handle[struct {
+		Org string `path:"org"`
+		P   string `path:"p"`
+	}, struct{}])
+	api.Group().Route(http.MethodGet, "/x/{y}", handle[struct {
+		Y string `path:"y"`
+	}, struct{}])
+	for target, want := range map[string]int{"/acme/files": 404, "/acme/files/a": 204, "/x/files": 204, "/x/y": 204, "/x/y/": 404} {
+		if w := do(api, http.MethodGet, target, ""); w.Code != want || w.Body.Len() > 0 && !json.Valid(w.Body.Bytes()) || w.Header().Get("Location") != "" {
+			t.Errorf("%s: %d %q, want %d", target, w.Code, w.Body, want)
+		}
+	}
+}
+
+func TestAbsoluteFormWithoutPath(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/{$}", returns(struct{}{}, nil))
+	r := httptest.NewRequest(http.MethodGet, "http://example.com", nil)
+	w := httptest.NewRecorder()
+	api.ServeHTTP(w, r)
+	if w.Code != http.StatusNoContent || r.URL.Path != "" {
+		t.Errorf("GET http://example.com: %d, request path now %q", w.Code, r.URL.Path)
+	}
+}
+
+func TestOpenAPIReturnsACopy(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/a", returns(struct{}{}, nil))
+	do(api, http.MethodGet, "/a", "")
+	copy(api.OpenAPI(), "XXXX")
+	if b := api.OpenAPI(); !json.Valid(b) {
+		t.Errorf("document changed by a caller: %.20s", b)
+	}
+}
+
+func TestFrozenAfterServing(t *testing.T) {
+	api := newAPI()
+	route := api.Group().Route(http.MethodGet, "/a", returns(struct{}{}, nil))
+	do(api, http.MethodGet, "/a", "")
+	for name, f := range map[string]func(){
+		"Route":        func() { api.Group().Route(http.MethodGet, "/b", returns(struct{}{}, nil)) },
+		"Status":       func() { route.Status(http.StatusAccepted) },
+		"Errors":       func() { route.Errors(Error(http.StatusConflict, "taken")) },
+		"Doc":          func() { route.Doc("x") },
+		"Deprecated":   func() { route.Deprecated() },
+		"Group.Errors": func() { api.Group().Errors(Error(http.StatusConflict, "taken")) },
+	} {
+		func() {
+			defer func() {
+				if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "already served a request") {
+					t.Errorf("%s after serving: %v", name, r)
+				}
+			}()
+			f()
+		}()
+	}
+}
+
+func TestPathsAreNotRedirected(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/a/b", returns(struct{}{}, nil))
+	api.Group().Route(http.MethodGet, "/root/{$}", returns(struct{}{}, nil))
+	api.Group().Route(http.MethodGet, "/proxy/{u}", handle[struct {
+		U string `path:"u"`
+	}, struct{}])
+	api.Group().Route(http.MethodGet, "/files/{p...}", func(_ context.Context, in struct {
+		P string `path:"p"`
+	}) (struct{}, error) {
+		if in.P == "" {
+			t.Error("handler called with an empty rest")
+		}
+		return struct{}{}, nil
+	})
+	api.Group().Route(http.MethodGet, "/.well-known/{p...}", handle[struct {
+		P string `path:"p"`
+	}, struct{}])
+	for _, c := range []struct{ method, target, want string }{
+		{"GET", "/a//b", "404 notFound 0"},
+		{"GET", "/a/./b", "404 notFound 0"},
+		{"GET", "/x/../a/b", "404 notFound 0"},
+		{"GET", "/files", "404 notFound 0"},
+		{"POST", "/files", "404 notFound 0"},
+		{"GET", "/files/", "404 notFound 0"},
+		{"POST", "/files/x", "405 methodNotAllowed 0"},
+		{"GET", "/root", "404 notFound 0"},
+		{"GET", "/proxy/https:%2F%2Fexample.com", "204  0"},
+		{"GET", "/proxy/%2E%2E", "204  0"},
+		{"GET", "/proxy/a%2F.%2Fb", "204  0"},
+		{"GET", "/.well-known/a/", "204  0"},
+	} {
+		w := do(api, c.method, c.target, "")
+		if got := problemCode(t, w); got != c.want {
+			t.Errorf("%s %s: %s, want %s", c.method, c.target, got, c.want)
+		}
+		if w.Body.Len() > 0 && !json.Valid(w.Body.Bytes()) || w.Header().Get("Location") != "" {
+			t.Errorf("%s %s: body %q, Location %q", c.method, c.target, w.Body, w.Header().Get("Location"))
+		}
+	}
+	if w := do(api, http.MethodGet, "/files/x/y", ""); w.Code != http.StatusNoContent {
+		t.Errorf("/files/x/y: %d", w.Code)
+	}
+	if !strings.Contains(string(api.OpenAPI()), `{"name":"p","in":"path","required":true,"schema":{"type":"string","minLength":1}}`) {
+		t.Errorf("path parameter without minLength 1: %s", api.OpenAPI())
+	}
+}
+
+func TestRestRoutesBesideTheirParent(t *testing.T) {
+	api := newAPI()
+	rest := handle[struct {
+		P string `path:"p"`
+	}, struct{}]
+	api.Group().Route(http.MethodGet, "/files", returns(struct{}{}, nil))
+	api.Group().Route(http.MethodGet, "/files/{p...}", rest)
+	for i := range 8 {
+		api.Group().Route(http.MethodGet, fmt.Sprintf("/r%d/{p...}", i), rest)
+	}
+	if w := do(api, http.MethodGet, "/files", ""); w.Code != http.StatusNoContent {
+		t.Errorf("/files: %d", w.Code)
+	}
+	for i := range 8 {
+		if got := problemCode(t, do(api, http.MethodGet, fmt.Sprintf("/r%d", i), "")); got != "404 notFound 0" {
+			t.Errorf("/r%d: %s", i, got)
+		}
+	}
+}
+
+func TestMayBeUnclean(t *testing.T) {
+	var all func(p string)
+	all = func(p string) {
+		if want := strings.Contains(p, "//") || strings.Contains(p, "/."); mayBeUnclean(p) != want {
+			t.Errorf("mayBeUnclean(%q) = %v", p, !want)
+		}
+		if cleanPath(p) != p && !mayBeUnclean(p) {
+			t.Errorf("%q is not clean", p)
+		}
+		if len(p) < 6 {
+			for _, c := range []string{"/", ".", "a"} {
+				all(p + c)
+			}
+		}
+	}
+	all("/")
+}

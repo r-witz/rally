@@ -25,18 +25,18 @@ This file is the specification of rally: every behaviour visible to a client or 
 | # | Behaviour | Reference | Class | Test | Status |
 |---|---|---|---|---|---|
 | 1.1 | The body is parsed by the RFC 8259 grammar; any other text is a 400 `syntax` error. | RFC 8259 §2-§7 | R | `TestJSONTestSuite` (`y_`, `n_`) | ✅ |
-| 1.2 | Text that is not UTF-8, and lone surrogates, raw or escaped (`\uD800`), are rejected. | RFC 8259 §8.1, §8.2; RFC 7493 §2.1 | R | `TestJSONTestSuite` (`i_string_*`) | ✅ |
+| 1.2 | Text that is not UTF-8, lone surrogates and Unicode noncharacters (U+FDD0 to U+FDEF, and U+FFFE and U+FFFF of every plane), raw or escaped (`\uD800`, `\uFFFE`), are rejected, in bodies and parameters. | RFC 8259 §8.1, §8.2; RFC 7493 §2.1 | R | `TestJSONTestSuite` (`i_string_*`, and the `y_` noncharacter documents it lists), `TestNoncharactersRejected`, `TestParamsMustBeUTF8` | ✅ |
 | 1.3 | A byte order mark is rejected. | RFC 8259 §8.1 (a parser MAY ignore it) | S | `TestJSONTestSuite` (`i_structure_UTF-8_BOM_empty_object`) | ✅ |
 | 1.4 | Duplicate member names are rejected (`duplicate`). | RFC 8259 §4 (SHOULD be unique); RFC 7493 §2.3 (MUST NOT) | R | `TestProtocol`, `TestDecodeScalars` | ✅ |
 | 1.5 | Member names match exactly: `NAME` is not `name`. | RFC 8259 §8.3 | R | `TestProtocol`, `TestDecodeScalars` | ✅ |
 | 1.6 | Nothing may follow the top-level value. | RFC 8259 §2 (JSON-text) | R | `TestJSONTestSuite` (`n_structure_*`) | ✅ |
 | 1.7 | Nesting deeper than 10,000 levels is rejected. | RFC 8259 §9 (limits allowed) | P | `TestJSONTestSuite` (`n_structure_100000_opening_arrays`) | ✅ |
 | 1.8 | Unknown members are rejected (`additionalProperties`); the document says `additionalProperties: false`. | JSON Schema allows open objects; Azure guidelines (DO fail), Zalando #109, JSON:API | S | `TestProtocol`, `TestJSONSchemaSuite` | ✅ |
-| 1.9 | A member is required unless `omitempty`, `omitzero` or a default; `null` is accepted only by a pointer without `omitempty`. | JSON Schema Validation §6.5.3 (required), §6.1.1 (type) | R | `TestProtocol`, `TestJSONSchemaSuite` | ✅ |
+| 1.9 | A member is required unless `omitempty`, `omitzero` or a default; `null` is accepted only by a pointer without `omitempty`. An optional member without a default is a pointer, a list or a map, so that its absence is visible (nil); any other type panics at registration. A name declared twice, by embedding included, panics. | JSON Schema Validation §6.5.3 (required), §6.1.1 (type) | R | `TestProtocol`, `TestJSONSchemaSuite`, `TestRegistrationPanics` | ✅ |
 | 1.10 | Bodies over `MaxBody` (1 MiB by default) get a 413. | RFC 9110 §15.5.14 | P | `TestProtocol`, `TestBodyReading` | ✅ |
-| 1.11 | Every problem is reported, up to 100, in one response. | — | P | `TestProtocol`, `TestDecodeMaxErrors` | ✅ |
+| 1.11 | Every problem is reported, up to 100 (and 16 KiB of pointers), in one response. A body still malformed after the cap gets a 400 `malformedJson`, its last item being `syntax`. | — | P | `TestProtocol`, `TestDecodeMaxErrors`, `TestErrorCap` | ✅ |
 | 1.12 | `minProperties` and `maxProperties` apply to maps; every map in a request body needs `maxProperties` (members past it are skipped, not decoded), as every list needs `maxItems` (row 11.3). | JSON Schema Validation §6.5.1, §6.5.2 | R, P | `TestExclusiveBoundsAndMultipleOf`, `TestJSONSchemaSuite` | ✅ |
-| 1.13 | A route with body fields requires a body: an absent body gets a 400, and `null` or any non-object a 422. The document says `required: true`. | OAS 3.2.1 Request Body Object (`required`) | R | `TestBodies` | ✅ |
+| 1.13 | A route with body fields requires a body: an absent body gets a 400, and `null` or any non-object a 422. The document says `required: true`. A route without body fields rejects a body (`Content-Length` above 0, or at least one byte when chunked) with a 400 `bodyNotAllowed`. | OAS 3.2.1 Request Body Object (`required`) | R | `TestBodies`, `TestBodyNotAllowed` | ✅ |
 
 ## 2. Numbers
 
@@ -50,6 +50,7 @@ This file is the specification of rally: every behaviour visible to a client or 
 | 2.6 | `exclusiveMinimum` and `exclusiveMaximum` are numbers, compared exactly like `minimum` and `maximum`. | JSON Schema Validation §6.2.3, §6.2.5 | R | `TestJSONSchemaSuite`, `TestExclusiveBoundsAndMultipleOf` | ✅ |
 | 2.7 | `multipleOf` (greater than 0) holds when the division gives an integer, computed exactly: `0.0075` is a multiple of `0.0001`, `1e308` of `0.5`. | JSON Schema Validation §6.2.1 | R | `TestJSONSchemaSuite` (`multipleOf.json`), `TestMultipleOf`, `FuzzDecimal`, `BenchmarkHugeNumbers` | ✅ |
 | 2.8 | `uniqueItems` on a list of floats compares the float64 values: two distinct decimals that round to the same float64 (`0.1` and `0.10000000000000000001`) count as equal and the list is rejected. | JSON Schema Validation §6.4.3 (distinct numbers); the Go type cannot hold the difference | A | `TestRules` | ✅ |
+| 2.9 | A float that its Go type stores on an exclusive bound breaks that bound (`exclusiveMaximum:"1"` rejects `0.99999999999999999`); a non-zero number stored as 0 (`1e-400`, `1e-50` in a `float32`), or too large for the type, is a `format` error (`double`, `float`); an `enum` value or an exclusive bound that the float type cannot hold exactly panics at registration (`exclusiveMaximum:"9007199254740993"` on a `float64` would otherwise reject `9007199254740992`). | JSON Schema Validation §6.2.3, §6.2.5, §6.1.2; the Go type cannot hold the value | A | `TestJSONSchemaSuite` (`optional/bignum.json`), `TestExclusiveBoundsAndMultipleOf`, `TestDecodeScalars`, `TestRegistrationPanics` | ✅ |
 
 ## 3. Strings and formats
 
@@ -57,13 +58,14 @@ This file is the specification of rally: every behaviour visible to a client or 
 |---|---|---|---|---|---|
 | 3.1 | `minLength`/`maxLength` count code points. | JSON Schema Validation §6.3.1 | R | `TestJSONSchemaSuite` (`minLength.json`, `maxLength.json`) | ✅ |
 | 3.2 | `pattern` is an ECMA-262 regular expression in Unicode mode, not anchored. | JSON Schema Core §6.4, Validation §6.3.3 | R | `TestJSONSchemaSuite` (`pattern.json`, `optional/ecmascript-regex.json`), `TestPatternsFollowECMAScript` | ✅ |
-| 3.3 | Patterns rally cannot match in linear time (lookaround, backreferences) panic at registration. Everything in the interoperable subset is supported, and more (classes, escapes, Unicode properties). | JSON Schema Core §6.4: patterns SHOULD be ECMA-262; authors SHOULD limit themselves to a subset (characters, classes, quantifiers, anchors, groups, alternation) that has neither lookaround nor backreferences | S | `TestPatternsRejected` | ✅ |
+| 3.3 | Patterns rally cannot match in linear time (lookaround, backreferences) panic at registration, and so do patterns whose table needs more than 32,768 cells (`^(\w+ ?){300}| 3.3 | ). Everything in the interoperable subset is supported, and more (classes, escapes, Unicode properties). | JSON Schema Core §6.4: patterns SHOULD be ECMA-262; authors SHOULD limit themselves to a subset (characters, classes, quantifiers, anchors, groups, alternation) that has neither lookaround nor backreferences | S | `TestPatternsRejected`, `TestPatternsWithoutTables` | ✅ |
 | 3.4 | `time.Time` is an RFC 3339 `date-time`; `t` and `z` may be lower case; values are written back upper case. | RFC 3339 §5.6 and its NOTE | R | `TestRFC3339`, `TestJSONSchemaSuite` | ✅ |
 | 3.5 | A leap second (`23:59:60`) is rejected. | RFC 3339 §5.6 (valid); `time.Time` cannot hold it | A | `TestRFC3339`, `TestJSONSchemaSuite` | ✅ rejects |
 | 3.6 | `-00:00` (unknown local offset) is rejected. | RFC 3339 §4.3 (differs from `Z`); `time.Time` cannot tell them apart | A | `TestRFC3339` | ✅ |
 | 3.7 | More than 9 fractional digits are rejected. | RFC 3339 §5.6 (`1*DIGIT`); `time.Time` keeps 9 | A | `TestRFC3339`, `TestJSONSchemaSuite` | ✅ |
 | 3.8 | A space instead of `T` is rejected. | RFC 3339 §5.6 NOTE (an application choice) | S | `TestRFC3339` | ✅ |
 | 3.9 | `uuid.UUID` accepts the 8-4-4-4-12 hex form, in either case; writes it lower case; rejects braces, URNs and other forms. | RFC 9562 §4 (case-insensitive on input, lower case on output) | R | `TestProtocol` | ✅ |
+| 3.10 | An empty value of a text type (`netip.Addr`, `net.IP`...) is a `minLength` error, in bodies and parameters, and request schemas say `minLength: 1`: such types read `""` as their zero value. An `enum` value that the type would write differently panics at registration. | valid per JSON Schema (`type: string`); the Go type reads `""` as its zero value | A | `TestEmptyTextRejected`, `TestRegistrationPanics` | ✅ |
 
 ## 4. Query parameters
 
@@ -86,12 +88,12 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 
 | # | Behaviour | Reference | Class | Test | Status |
 |---|---|---|---|---|---|
-| 5.1 | Path parameters are percent-decoded once by ServeMux and always required. | OAS 3.2.1 Parameter Object (path parameters required) | R | `TestProtocol` | ✅ |
+| 5.1 | Path parameters are percent-decoded once by ServeMux, always required, and never empty: an empty rest (`/files/` for `/files/{p...}`) gets a 404, and string path parameters are documented with `minLength: 1`. Text that is not UTF-8 is a 400 (`syntax`), in headers too. | OAS 3.2.1 Parameter Object (path parameters required) | R | `TestProtocol`, `TestPathsAreNotRedirected`, `TestParamsMustBeUTF8` | ✅ |
 | 5.2 | A header parameter sent in several field lines is a 400 (`duplicate`). | RFC 9110 §5.3 (a sender MUST NOT repeat a field that is not a list) | S | `TestProtocol`, `TestMalformedQueries` | ✅ |
 | 5.3 | An empty header is the empty value, as `?q=` (row 4.8). | RFC 9110 §5.5 (empty field values are legal) | R | `TestProtocol` | ✅ |
-| 5.4 | A cookie parameter is the value of the pair with its name in the `Cookie` header, as sent: not percent-decoded, and surrounding double quotes are part of the value. Names are compared exactly. | RFC 6265 §4.1.1 (the cookie-value production includes the double quotes), §5.2 (user agents store the value as received, stripping whitespace only; only attribute names are case-insensitive), §5.4; OAS 3.2.1 Parameter Object ("any apparent percent-encoding MUST NOT be decoded" for `style: cookie`) | R | `TestProtocol`, `TestCookies` | ✅ |
+| 5.4 | A cookie parameter is the value of the pair with its name in the `Cookie` header, as sent: not percent-decoded, and surrounding double quotes are part of the value. Names are compared exactly; a name with spaces around it is a 400 (row 5.6). | RFC 6265 §4.1.1 (the cookie-value production includes the double quotes), §5.2 (user agents store the value as received, stripping whitespace only; only attribute names are case-insensitive), §5.4; OAS 3.2.1 Parameter Object ("any apparent percent-encoding MUST NOT be decoded" for `style: cookie`) | R | `TestProtocol`, `TestCookies` | ✅ |
 | 5.5 | A cookie parameter whose name appears twice in the `Cookie` header is a 400 (`duplicate`); so is each cookie parameter when the request has several `Cookie` fields (net/http merges the HTTP/2 ones first). | RFC 6265 §4.2.2 (servers SHOULD NOT rely on the order of same-name cookies), §5.4 (a user agent MUST NOT send several `Cookie` fields); RFC 9113 §8.2.3 | S | `TestProtocol`, `TestCookies` | ✅ |
-| 5.6 | A cookie parameter whose value is not a cookie-value is a 400 (`syntax`). Cookies that are not parameters are ignored, whatever they hold: other applications of the host and its parent domains set them too. | RFC 6265 §4.1.1 (cookie-octet excludes space, `"`, `,`, `;`, `\`, controls), §8.5, §8.6 | S | `TestProtocol`, `TestCookies` | ✅ |
+| 5.6 | A cookie parameter whose value is not a cookie-value is a 400 (`syntax`), and so is a pair whose name is the parameter's with spaces around it (`theme =dark`). Cookies that are not parameters are ignored, whatever they hold: other applications of the host and its parent domains set them too. | RFC 6265 §4.1.1 (cookie-octet excludes space, `"`, `,`, `;`, `\`, controls), §8.5, §8.6 | S | `TestProtocol`, `TestCookies`, `TestCookieNameWithSpace` | ✅ |
 | 5.7 | Cookie parameters are documented with `style: cookie` and their schema. | OAS 3.2.1 Parameter Object (`style: "cookie"` SHOULD be used with `in: "cookie"`) | R | `TestCookies`, `TestProtocol` | ✅ |
 | 5.8 | A query, header or cookie parameter is required unless it has a default or is a pointer: its absence is a 400 (`required`). | OAS 3.2.1 Parameter Object (`required`) | P | `TestParamErrors`, `TestCookies` | ✅ |
 
@@ -99,10 +101,10 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 
 | # | Behaviour | Reference | Class | Test | Status |
 |---|---|---|---|---|---|
-| 6.1 | A body with a `Content-Type` other than `application/json` or `*/*+json` gets a 415. | RFC 9110 §15.5.16; RFC 6839 §3.1 | R | `TestProtocol`, `TestIsJSONMediaType` | ✅ |
+| 6.1 | A body with a `Content-Type` other than `application/json` or `*/*+json` gets a 415, and so does a malformed one (`application/+json`, `application/json; charset`). | RFC 9110 §15.5.16; RFC 6839 §3.1 | R | `TestProtocol`, `TestIsJSONMediaType`, `TestContentTypeGrammar` | ✅ |
 | 6.2 | A body without `Content-Type` gets a 415. | RFC 9110 §8.3 (MAY assume octet-stream); Spring, ASP.NET Core, Echo answer 415 | S | `TestProtocol` | ✅ |
 | 6.3 | A `charset` parameter is ignored. | RFC 8259 §11 ("no effect on compliant recipients") | R | `TestProtocol` | ✅ |
-| 6.4 | A request whose `Accept` excludes `application/json` gets a 406 on operations that answer with a body; the most specific matching media range decides. Errors are sent as `application/problem+json` whatever `Accept` says. | RFC 9110 §12.4.1 (406 or disregard), §12.5.1 | S | `TestProtocol`, `TestUnknownRoutes` | ✅ |
+| 6.4 | A request whose `Accept` excludes `application/json` gets a 406 on operations that answer with a body; the most specific matching media range decides. A `q` value outside the RFC 9110 grammar makes its range unacceptable; `q=.2`, sent by Java before JDK 19 (JDK-8163921), is read as `0.2` (class C). Errors are sent as `application/problem+json` whatever `Accept` says. | RFC 9110 §12.4.1 (406 or disregard), §12.5.1 | S | `TestProtocol`, `TestUnknownRoutes`, `TestQValues` | ✅ |
 | 6.5 | Responses with a body are `application/json`, errors `application/problem+json`, without `charset`. | RFC 8259 §11; RFC 9457 §3 | R | `TestProtocol` | ✅ |
 
 ## 7. Methods and routing
@@ -114,16 +116,19 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 | 7.3 | `OPTIONS` on an existing path gets a 204 with `Allow`; CORS preflights are left to a middleware wrapping the API. | RFC 9110 §9.3.7 (servers need not implement OPTIONS; when they do, they SHOULD send Allow) | S | `TestProtocol`, `TestUnknownRoutes` | ✅ |
 | 7.4 | Only `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `QUERY` and `OPTIONS` are accepted; any other method panics, lower-case ones included (methods are case-sensitive). Each is documented under its own field of the path, `QUERY` under `query`. | RFC 9110 §9; RFC 5789 (PATCH); RFC 10008 (QUERY); OAS 3.2.1 Path Item Object (`query`) | P | `TestProtocol`, `TestRegistrationPanics` | ✅ |
 | 7.5 | A path ending with `/` panics at registration (no redirect, no subtree). | rally policy; Go 1.26 redirects with 307 | P | `TestRegistrationPanics` | ✅ |
+| 7.6 | A path that is not in canonical form (`//`, `/./`, `/../`), or that only a route ending with `{name...}` or `{$}` would match with a trailing slash added (`/files` for `/files/{p...}`, `/x` for `/x/{$}`), gets a 404 instead of the 307 redirect of ServeMux. An absolute-form request without a path (`GET http://host`) is served as `/`. | rally policy; RFC 9110 §4.2.3 (an empty path is equivalent to `/`); Go 1.26 redirects with 307 | P | `TestPathsAreNotRedirected`, `TestRestRoutesBesideWildcards`, `TestRestRouteThatServeMuxRefuses`, `TestAbsoluteFormWithoutPath` | ✅ |
+| 7.7 | The first request freezes the API: adding a route, or calling `Status`, `Errors`, `Doc` or `Deprecated`, then panics. | rally policy | P | `TestFrozenAfterServing` | ✅ |
 
 ## 8. Responses
 
 | # | Behaviour | Reference | Class | Test | Status |
 |---|---|---|---|---|---|
-| 8.1 | Response bodies are I-JSON: UTF-8 (invalid bytes become U+FFFD), unique member names, finite numbers (NaN and infinities are a 500). | RFC 7493 §2 | R | `TestEncodeStringsMatch`, `TestOutputs` | ✅ |
+| 8.1 | Response bodies are I-JSON: UTF-8 (invalid bytes in values become U+FFFD; a map key that is not UTF-8 is a 500; noncharacters are written unchanged, rejected only in requests, row 1.2), unique member names, finite numbers (NaN and infinities are a 500). | RFC 7493 §2 | R | `TestEncodeStringsMatch`, `TestOutputs`, `TestInvalidMapKeyInResponse` | ✅ |
 | 8.2 | A `time.Time` whose offset has seconds (`LMT`) is written in UTC, since RFC 3339 offsets have minutes only. | RFC 3339 §5.6 (time-numoffset) | R | `TestProtocol`, `TestEncodeEdges` | ✅ |
 | 8.3 | The response schema marks as required what is always written; nil slices and maps are `[]` and `{}`. | the document says what is sent | R | `TestResponsesMatchDocument` | ✅ |
 | 8.4 | `enum` is the only rule checked on responses: the response schema lists it, and a value outside it is a logged 500, so a client can rely on it. Other rules and defaults are left out of response schemas. | the document says what is sent | P | `TestDescriptionsExamplesAndResponseEnums`, `TestRegistrationPanics` | ✅ |
-| 8.5 | `Set-Cookie` lines come from a `[]*http.Cookie` field, one line per cookie. A nil cookie, one that `(*http.Cookie).Valid` rejects, or a value with a space or a comma is logged and answered with a 500, without the cookie's value in the log. | RFC 6265 §4.1.1 (cookie-value has no space or comma; net/http would quote it, and the quotes would come back as part of the value, row 5.4); RFC 9110 §5.3 (Set-Cookie is not combined) | R | `TestSetCookie` | ✅ |
+| 8.5 | `Set-Cookie` lines come from a `[]*http.Cookie` field, one line per cookie. A nil cookie, one that `(*http.Cookie).Valid` rejects, a value with a space or a comma, `SameSite=None` without `Secure`, an unknown `SameSite`, a `__Secure-` or `__Host-` cookie without the attributes its prefix requires, or a cookie with `Raw`, `RawExpires` or `Unparsed` set is logged and answered with a 500, without the cookie's value in the log. | RFC 6265 §4.1.1 (cookie-value has no space or comma; net/http would quote it, and the quotes would come back as part of the value, row 5.4); RFC 9110 §5.3 (Set-Cookie is not combined) | R | `TestSetCookie`, `TestSetCookieRules` | ✅ |
+| 8.6 | A response header value with a control character other than tab, or with spaces or tabs around it, is logged and answered with a 500. Headers that rally or net/http set (`Content-Type`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Trailer`...) cannot be output fields. | RFC 9110 §5.5 (field-value) | R | `TestResponseHeaderValues`, `TestRegistrationPanics` | ✅ |
 
 ## 9. Errors (RFC 9457)
 
@@ -133,7 +138,7 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 | 9.2 | The `errors` extension lists each problem with `code` (the JSON Schema keyword, or `additionalProperties`, `duplicate`, `format`, `syntax`), `expected` (the value of that keyword in the document, when it has one), `in`, and `pointer` (RFC 6901) or `parameter`. | RFC 9457 §3.2 (extensions); §3 example uses `errors` with `pointer` | S | `TestProtocol` | ✅ |
 | 9.3 | `pointer` is a plain RFC 6901 pointer (`/age`), not the URI fragment form of the RFC 9457 example (`#/age`): the member is already about the body. | RFC 6901 §5; RFC 9457 §3 (non-normative example) | S | `TestProtocol` | ✅ |
 | 9.4 | Rejected values are never echoed. | — | P | `TestProtocol`, `TestNoEcho` | ✅ |
-| 9.5 | A handler error sends only the constant code given to `rally.Error`, never text built at run time or the text of errors wrapping it; other errors get a generic 500. | RFC 9457 §3.1.4, §5 | P | `TestErrors` | ✅ |
+| 9.5 | A handler error sends only the constant code given to `rally.Error`, never text built at run time or the text of errors wrapping it; other errors, and errors whose status and code the route does not declare, get a generic 500. `rally.Error` panics on a code rally sends itself and on a status without a standard reason phrase. | RFC 9457 §3.1.4, §5 | P | `TestErrors`, `TestUndeclaredCodes` | ✅ |
 
 ## 10. OpenAPI document
 
@@ -141,7 +146,7 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 |---|---|---|---|---|---|
 | 10.1 | The document is OpenAPI 3.2.1. | OAS 3.2.1; see the note below | P | `TestDocumentServed` | ✅ |
 | 10.2 | The document validates against the official schema (`schema-base`, with the dialect, so that schemas are checked too). | OAS schema 3.2 `2026-11-12`, dialect `2026-02-26` | R | `TestJSONSchemaSuite`, `TestResponsesMatchDocument` | ✅ |
-| 10.3 | Every request body the server accepts validates against the documented schema, and every one it rejects does not, except the listed rows: class A (2.2 float overflow, 2.8, 3.5, 3.6, 3.7) and JSON text rules that schemas cannot express (1.4). Parameters are not compared. | the document says what is enforced | R | `TestJSONSchemaSuite`, `TestProtocol`, `TestRFC3339` | ✅ |
+| 10.3 | Every request body the server accepts validates against the documented schema, and every one it rejects does not, except the listed rows: class A (2.2 float overflow, 2.8, 2.9, 3.5, 3.6, 3.7, 3.10) and JSON text rules that schemas cannot express (1.4). Parameters are not compared. | the document says what is enforced | R | `TestJSONSchemaSuite`, `TestProtocol`, `TestRFC3339` | ✅ |
 | 10.4 | Each response sent validates against the documented response schema. | idem | R | `TestResponsesMatchDocument` | ✅ |
 | 10.5 | `description` documents a body field, a parameter or a response header; `example` gives one value, checked against the rules of its field at registration and written as JSON Schema `examples`. | JSON Schema Validation §9.1, §9.5; OAS 3.2.1 Parameter Object, Header Object | R | `TestDescriptionsExamplesAndResponseEnums`, `TestRegistrationPanics` | ✅ |
 

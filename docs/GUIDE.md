@@ -69,7 +69,8 @@ type ListNotesInput struct {
 - **A parameter** is a string, a boolean, a number, a `time.Time` or an `encoding.TextUnmarshaler` type, such as `uuid.UUID` from the standard `uuid` package or `netip.Addr`. A pointer to one of those is nil when the parameter is absent.
 - **Query parameters** can also be slices, sent as repeated keys.
 - **A parameter is required** unless it has a `default` or is a pointer. A list too: `default:""` makes it empty when absent.
-- **Path parameters** are always required, and each `{name}` of the path needs a field tagged `path:"name"`.
+- **Path parameters** are always required and never empty (`/files/` gets a 404 for `/files/{path...}`), and each `{name}` of the path needs a field tagged `path:"name"`.
+- **An empty value** of a text type such as `netip.Addr` is a `minLength` error, in parameters and bodies alike: such types read `""` as their zero value.
 - **Cookies** are read from the `Cookie` header exactly as sent, without percent-decoding. Cookies that are not parameters are ignored.
 - **Embedded structs** are searched for parameters too, e.g. a shared `Pagination`.
 
@@ -95,6 +96,9 @@ type UpdateNoteInput struct {
 
 - **A route with body fields requires a body**: an absent body gets a 400, and `null` or anything else than an object a 422.
 - **A field of the body is required** unless it has `omitempty`, `omitzero` or a `default`.
+- **An optional field without a `default` is a pointer, a list or a map**, so that an absent property leaves it nil. An `int` with `omitempty` panics: absent and `0` would look the same to the handler.
+- **Each property is declared once.** A name used twice, by an embedded struct included, panics.
+- **A route without body fields rejects a body** with a 400 (`bodyNotAllowed`), `{}` included.
 - **Every field has a tag** that says where it comes from: `json`, `path`, `query`, `header` or `cookie`. A field without one panics, nested types included. Unexported fields, `_` and fields tagged `json:"-"` are skipped, and take no other tag.
 - **`GET` and `HEAD` routes** have no body: a field tagged `json` panics.
 - **Parameter tags** only work at the top of the input, or in a struct it embeds. In a nested type, they panic.
@@ -122,8 +126,9 @@ type CreatedNote struct {
 }
 ```
 
-- **No body** is sent with 204, 205 and 304, nor when the output has no body fields.
-- **These mistakes** are logged and answered with a 500: an invalid `Set-Cookie` cookie; a response field with an `enum` whose value is outside the list; a handler error whose status the route does not declare (see [Errors](#errors)).
+- **No body** is sent with 204, 205 and 304, nor when the output has no body fields. A `HEAD` route has no body fields.
+- **`omitempty`** only applies to values that can be empty: on a `time.Time`, a `uuid.UUID` or a struct, it panics. Use `omitzero`, or a pointer.
+- **These mistakes** are logged and answered with a 500: an invalid `Set-Cookie` cookie (including `SameSite=None` without `Secure`, a `__Secure-` or `__Host-` cookie without what its prefix requires, and the fields only set on parsed cookies, such as `Raw`); a header value with a control character or surrounding spaces; a map key that is not UTF-8; a response field with an `enum` whose value is outside the list; a handler error whose status and code the route does not declare (see [Errors](#errors)).
 
 `enum` is the only rule checked on responses, so that generated clients can rely on the list (TypeScript unions, Dart enums). Any other rule, or a `default`, written in a response type panics at registration.
 
@@ -166,7 +171,7 @@ A field of struct type cannot be shared this way: give it a type per direction t
 - **Every list in a request body needs `maxItems`, and every map `maxProperties`**: they bound the memory a request can take.
 - On a list, the scalar tags (such as `enum`, `pattern` or `minLength`) apply to its items.
 - `uuid.UUID` and `time.Time` are checked by their type and take no string tag.
-- Patterns are compiled at registration and matched in time proportional to the string. Not supported: lookaround, backreferences, named groups, Unicode properties other than a category or a script, repetition counts over 1000, and Go-only syntax such as `(?i)`.
+- Patterns are compiled at registration into a table, and matched in time proportional to the string. A pattern whose table needs more than 32,768 cells (states × character classes), such as `^(\w+ ?){300}$`, panics: lower its repetition counts, and check lengths with `maxLength`. Not supported: lookaround, backreferences, named groups, Unicode properties other than a category or a script (`\p{Script=Latin}` or `\p{sc=Latn}`; not `Script_Extensions`, `Unknown` or `Katakana_Or_Hiragana`), repetition counts over 1000, and Go-only syntax such as `(?i)`.
 - Anything else, such as rules across fields, belongs in the handler: return an error made by `rally.Error(422, "endBeforeStart")` (see [Errors](#errors)).
 
 ## Documentation tags
@@ -192,14 +197,14 @@ Each of these is a panic that says how to fix it, for example:
 rally: main.NoteInput.Tags is a list in a request body without maxItems: bound it (wrap a list of lists or a map of lists in a struct)
 ```
 
-- **Tags.** Misspelled tags (`minLenght`, `qeury`), tags rally does not support, such as `format`, `nullable`, `readOnly`, `required`, `validate`, `binding` (Gin) or `db`, and tags placed where they have no effect.
-- **Rules.** Rules that no value can pass (`minimum:"10" maximum:"1"`, `minimum:"200"` on an `int8`, an enum value that breaks `maxLength`), and defaults or examples that break their rules.
-- **Bodies.** A list in a request body without `maxItems`, a map without `maxProperties`, a type used in both directions, body fields on a `GET` or `HEAD` route, parameter tags in a nested type.
-- **Fields.** Fields without a `json`, `path`, `query`, `header` or `cookie` tag; unexported fields with a parameter or header tag.
-- **Headers and cookies.** Invalid header and cookie names; the `Host` and `Cookie` headers (use `cookie:"name"`); a `Set-Cookie` header that is not a `[]*http.Cookie`.
-- **Types.** Unsupported types, such as interfaces, `[]byte`, arrays, maps with non-string keys, or a type with a custom `MarshalJSON`.
+- **Tags.** Malformed struct tags (`maxLength: "5"`, `json:"s",omitempty`), a tag written twice, misspelled tags (`minLenght`, `qeury`) and json options (`omitempy`), tags rally does not support, such as `format`, `nullable`, `readOnly`, `required`, `validate`, `binding` (Gin) or `db`, and tags placed where they have no effect.
+- **Rules.** Rules that no value can pass (`minimum:"10" maximum:"1"`, `minimum:"200"` on an `int8`, an enum value that breaks `maxLength`), defaults or examples that break their rules, enum values that are empty, padded with spaces or listed twice, list values that are empty or padded, an exclusive bound that a float type cannot hold exactly, `minLength:"0"` on a text type (an empty value is always rejected), and an enum value that its type would write differently (`2001:DB8::1` for a `netip.Addr`, `16777217` for a `float32`).
+- **Bodies.** A list in a request body without `maxItems`, a map without `maxProperties`, an optional field that cannot be nil, a property declared twice, a type used in both directions, body fields on a `GET` or `HEAD` route (input or output), `omitempty` where it never omits, parameter tags in a nested type.
+- **Fields.** Fields without a `json`, `path`, `query`, `header` or `cookie` tag; unexported fields with a tag; parameters without a name (`query:","`).
+- **Headers and cookies.** Invalid header and cookie names; the `Host`, `Transfer-Encoding`, `Trailer` and `Cookie` request headers (use `cookie:"name"`); response headers that rally or net/http set (`Content-Type`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Trailer`...); a `Set-Cookie` header that is not a `[]*http.Cookie`.
+- **Types.** Unsupported types, such as interfaces, `[]byte`, arrays, maps with non-string keys, `json.Number`, a type with a custom `MarshalJSON`, or a query list of pointers (`[]*int`).
 - **Configuration.** A `Config` without `Title` or `Version`, a negative `MaxBody`.
-- **Routes.** A path parameter without its field, a method outside that list (`get`, `PURGE`), a path ending with `/`, two paths that differ only by parameter names, two routes with the same operation ID, a status out of range, an error code that is not camelCase, an error not made by `rally.Error`, `Use` or `Errors` on a group that already has routes.
+- **Routes.** A path parameter without its field, a method outside that list (`get`, `PURGE`), a path ending with `/`, two paths that differ only by parameter names, two routes with the same operation ID, a status out of range, an error code that is not camelCase or that rally sends itself (`notFound`), an error status without a standard reason phrase (`499`), an error not made by `rally.Error`, `Errors` on a group that already has routes, and adding a route or calling `Status`, `Errors`, `Doc` or `Deprecated` once the API has served a request.
 
 ### At request time
 
@@ -208,17 +213,19 @@ Each of these is answered with a [problem](#errors) that lists every error (up t
 | Status | When |
 |---|---|
 | `400` | A query parameter is unknown. A parameter is repeated (unless it is a list), malformed, or breaks its type or rules. A header is sent twice. |
-| `400` | The JSON is malformed, or the body is missing. |
-| `406` | `Accept` excludes `application/json` on a route that answers with a body. |
+| `400` | The JSON is malformed, or the body is missing. A body is sent to a route without body fields. |
+| `404` | The path is not in canonical form (`//`, `/./`, `/../`): it is not redirected. |
+| `406` | `Accept` excludes `application/json` on a route that answers with a body. A malformed `q` value (`q=abc`, `q=1.5`) counts as excluding. |
 | `413` | The body is larger than `Config.MaxBody` (1 MiB by default). |
-| `415` | A body has no `Content-Type`, or one that is neither `application/json` nor `+json`. |
+| `415` | A body has no `Content-Type`, a malformed one (`application/json; charset`), or one that is neither `application/json` nor `+json`. |
 | `422` | The body breaks its schema. When a parameter is invalid too, the status is `400` and the errors of both are listed. |
 
 ### How values are read
 
 rally reads values strictly:
 
-- **JSON.** Unknown and duplicate properties are rejected, and names are case-sensitive. `null` is only accepted by a pointer without `omitempty`/`omitzero`.
+- **JSON.** Unknown and duplicate properties are rejected, and names are case-sensitive. `null` is only accepted by a pointer without `omitempty`/`omitzero`. Unicode noncharacters (`\uFFFE`, `\uFDD0`) are rejected, as I-JSON requires.
+- **Numbers.** A float that the Go type would store on an exclusive bound breaks it (`exclusiveMaximum:"1"` rejects `0.99999999999999999`). A non-zero number the type stores as 0 (`1e-400`) or cannot hold is a `format` error.
 - **Timestamps** are RFC 3339.
 - **Query strings.** `+` is a space, and `;` is data: `?a=1;b=2` is `a` = `1;b=2`.
 
@@ -260,7 +267,7 @@ Where errors come from:
 
   notes.Route("GET", "/notes/{id}", getNote).Errors(ErrNoteNotFound)
   ```
-  The code is a camelCase constant: a string built at run time, such as `"db: " + err.Error()`, does not compile, so no internal text reaches clients. Wrapping the error with `%w` keeps it for `errors.Is` and your logs, and the client still gets `"code": "noteNotFound"`. Any other error, or one whose status the route does not declare, is logged with `slog` and answered with a generic 500: the document lists every status a client can get.
+  The code is a camelCase constant: a string built at run time, such as `"db: " + err.Error()`, does not compile, so no internal text reaches clients. Wrapping the error with `%w` keeps it for `errors.Is` and your logs, and the client still gets `"code": "noteNotFound"`. Any other error, or one whose status and code the route does not declare, is logged with `slog` and answered with a generic 500: the document lists every status and code a client can get.
 - **Panics** are logged with their stack and answered with a 500.
 - **Unknown routes** get a 404, or a 405 with `Allow`; `OPTIONS` on an existing path gets a 204 with `Allow`.
 
@@ -273,7 +280,8 @@ The codes rally sends itself:
 | 400 | `malformedJson` | The body is not valid JSON. |
 | 400 | `bodyRequired` | The body is empty. |
 | 400 | `bodyUnreadable` | The body could not be read. |
-| 404 | `notFound` | No route has this path. |
+| 400 | `bodyNotAllowed` | A body was sent to a route without body fields. |
+| 404 | `notFound` | No route has this path, or the path is not in canonical form. |
 | 405 | `methodNotAllowed` | The path exists, but not with this method. |
 | 406 | `notAcceptable` | `Accept` excludes `application/json`. |
 | 413 | `bodyTooLarge` | The body is larger than `MaxBody`. |
@@ -289,6 +297,7 @@ With `Config.Docs`, rally serves the document at `/openapi.json`, and a [Scalar]
 - **Configuration.** `Config` gives the title and the version, both required, and optionally a description and servers.
 - **Names.** Named structs become components (`Page[User]` becomes `PageUser`); anonymous bodies are named after their operation (`PostNotesRequest`).
 - **Schemas.** Request schemas show `required`, rules and defaults as the decoder applies them. Response schemas mark as `required` what is always written. A pointer without `omitempty` is nullable; nil slices and maps are sent as `[]` and `{}`.
+- **Strings.** Path parameters and text types (other than `time.Time` and `uuid.UUID`) have `minLength: 1` in requests, since an empty value is rejected.
 - **Statuses.** Every status a client can get is documented: 400 and 500 on every route; 406 on routes with a response body; 413, 415 and 422 on routes with a request body; the success status and the declared errors, each described by its codes.
 
 Tool tests:
@@ -340,6 +349,8 @@ admin := rally.New(rally.Config{Title: "Admin API", Version: "1.0.0", Servers: [
 mux := http.NewServeMux()
 mux.Handle("/admin/", http.StripPrefix("/admin", admin)) // the document is at /admin/openapi.json, the reference at /admin/docs
 ```
+
+A mux in front of the API redirects paths that are not in canonical form (`//`, `/./`) with a 307 before rally sees them; the API alone answers them with a 404.
 
 ### Query strings in middlewares
 

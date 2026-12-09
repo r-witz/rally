@@ -16,6 +16,7 @@ type registry struct {
 	types   map[string]reflect.Type
 	uses    map[reflect.Type]typeUse
 	claims  map[reflect.Type]typeUse
+	added   []string
 	input   bool
 }
 
@@ -64,6 +65,17 @@ func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embed
 		r.claims[t] = typeUse{r.input, route}
 	}
 	for _, f := range fieldsOf(t) {
+		where := t.String() + "." + f.goName
+		if k := kindOf(f.typ); r.input && (f.omitEmpty || f.omitZero) && f.def == nil && k != kindPointer && k != kindSlice && k != kindMap {
+			opt := "omitempty"
+			if f.omitZero {
+				opt = "omitzero"
+			}
+			panic(fmt.Errorf("rally: %s is optional (%s) but a %s cannot say it is absent: make it a *%s, or give it a default", where, opt, f.typ, f.typ))
+		}
+		if !r.input && f.omitEmpty && !f.omitZero && !omitsEmpty(f.typ) {
+			panic(fmt.Errorf("rally: %s: omitempty never omits a %s: use omitzero, or a pointer", where, f.typ))
+		}
 		responseOnly := !r.input && len(f.index) == 1 && (t.Name() != "" || !embedded)
 		if responseOnly && f.def != nil {
 			panic(fmt.Errorf("rally: the default of %s.%s has no effect: %s is only used in responses", t, f.goName, t))
@@ -71,7 +83,7 @@ func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embed
 		if responseOnly && (withoutEnum(f.rules) != nil || withoutEnum(f.items) != nil) {
 			panic(fmt.Errorf("rally: the validation tags of %s.%s have no effect: %s is only used in responses, where only enum is checked", t, f.goName, t))
 		}
-		r.claimBody(f.typ, route, t.String()+"."+f.goName, sizeBounded(f.rules), embedded || len(f.index) > 1, false)
+		r.claimBody(f.typ, route, where, sizeBounded(f.rules), embedded || len(f.index) > 1, false)
 	}
 }
 
@@ -86,6 +98,9 @@ func (r *registry) schema(t reflect.Type, hint string) *schema {
 			return &schema{Type: "string", Format: "date-time"}
 		case uuidType:
 			return &schema{Type: "string", Format: "uuid"}
+		}
+		if k := kindOf(t); k == kindText && r.input {
+			return &schema{Type: "string", MinLength: new(1)}
 		}
 		return &schema{Type: "string"}
 	case kindBool:
@@ -151,7 +166,10 @@ func applyRules(s *schema, r *rules) {
 	if r.maximum != nil && (s.Maximum == "" || r.maximum.dec.cmp(decimalOf(string(s.Maximum))) < 0) {
 		s.Maximum = json.Number(r.maximum.text)
 	}
-	s.MinLength, s.MaxLength, s.Pattern = r.minLength, r.maxLength, r.pattern
+	if r.minLength != nil {
+		s.MinLength = r.minLength
+	}
+	s.MaxLength, s.Pattern = r.maxLength, r.pattern
 	s.MinItems, s.MaxItems, s.UniqueItems = r.minItems, r.maxItems, r.unique != nil
 	s.MinProperties, s.MaxProperties = r.minProperties, r.maxProperties
 	if r.exclusiveMinimum != nil {
@@ -185,6 +203,9 @@ func (r *registry) structRef(t reflect.Type, hint string) *schema {
 	}
 	if other, ok := r.types[name]; ok && other != t {
 		panic(fmt.Errorf("rally: schema name %q is used by both %s and %s, rename one of them", name, other, t))
+	}
+	if _, ok := r.types[name]; !ok {
+		r.added = append(r.added, name)
 	}
 	r.types[name] = t
 	if _, ok := r.schemas[name]; !ok {

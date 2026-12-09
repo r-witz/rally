@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 type compiled struct {
@@ -21,7 +22,6 @@ func compileEveryWay(source string) (compiled, error) {
 	forward := newPattern(source, false)
 	forward.fits(maxPatternTable)
 	forward.readBackward(source, maxPatternTable)
-	forward.summarize()
 	return compiled{p, forward}, nil
 }
 
@@ -40,8 +40,20 @@ func checkPattern(t *testing.T, p compiled, source, s string, want bool) {
 	if forward.backward != nil && forward.backward.matchesBackward(s) != want {
 		t.Errorf("pattern %q, string %q: read backward %v, want %v", source, s, !want, want)
 	}
-	if want && (len(s) < forward.least || forward.required >= 0 && !strings.ContainsRune(s, forward.required)) {
-		t.Errorf("pattern %q, string %q: a match needs %d bytes and %q", source, s, forward.least, forward.required)
+}
+
+func TestScriptAliases(t *testing.T) {
+	named := map[string]bool{}
+	for alias, long := range scriptAliases {
+		if unicode.Scripts[long] == nil {
+			t.Errorf("%s is an alias of %s, which unicode does not have", alias, long)
+		}
+		named[long] = true
+	}
+	for long := range unicode.Scripts {
+		if !named[long] && len(long) != 4 {
+			t.Errorf("script %s has no short name", long)
+		}
 	}
 }
 
@@ -114,6 +126,9 @@ func TestPatternsAgreeWithRegexp(t *testing.T) {
 	for range iterations(20000) {
 		source := randomPattern(r, 3)
 		p, err := compileEveryWay(source)
+		if err != nil && strings.Contains(err.Error(), "cells") {
+			continue
+		}
 		if err != nil {
 			t.Fatalf("pattern %q: %v", source, err)
 		}
@@ -168,6 +183,9 @@ func TestRepetitionsAgreeWithRegexp(t *testing.T) {
 			continue
 		}
 		p, err := compileEveryWay(source)
+		if err != nil && strings.Contains(err.Error(), "cells") {
+			continue
+		}
 		if err != nil {
 			t.Fatalf("pattern %q: %v", source, err)
 		}
@@ -194,6 +212,9 @@ func TestLongRepetitionsAgreeWithRegexp(t *testing.T) {
 			continue
 		}
 		p, err := compileEveryWay(source)
+		if err != nil && strings.Contains(err.Error(), "cells") {
+			continue
+		}
 		if err != nil {
 			t.Fatalf("pattern %q: %v", source, err)
 		}
@@ -273,19 +294,17 @@ func TestPatternsWithoutTables(t *testing.T) {
 	}
 	for _, source := range []string{`a[ab]{14}b`, `^.{1,255}@.{1,255}$`, `^(\w+ ?){300}$`, `.{1000}x.{1000}`, `^.*a.{0,500}b.{0,500}c`, `^(?:(?:ab|a)+ ?){200}$`,
 		`(?:^b|a)[ab]{14}b`, `a[ab]{14}(?:b|$)`, `a[ab]{7}\B[ab]{7}b`} {
-		p, err := compileEveryWay(source)
-		if err != nil || p.table != nil || p.backward != nil {
-			t.Fatalf("pattern %q: error %v, table %v, backward %v", source, err, p.table != nil, p.backward != nil)
+		if _, err := Compile(source); err == nil || !strings.Contains(err.Error(), "cells") {
+			t.Errorf("pattern %q: error %v, want its table to be too large", source, err)
 		}
+		forward := newPattern(source, false)
+		forward.fits(maxPatternTable)
 		re := regexp.MustCompile(source)
 		for _, s := range inputs {
-			checkPattern(t, p, source, s, re.MatchString(s))
+			if got := forward.simulate(s); got != re.MatchString(s) {
+				t.Errorf("pattern %q, string %q: simulated %v", source, s, got)
+			}
 		}
-	}
-	bounded, _ := Compile(`^(\w+ ?){300}$`)
-	needs, _ := Compile(`.{1000}x.{1000}`)
-	if bounded.least != 300 || bounded.required != -1 || needs.least != 2001 || needs.required != 'x' {
-		t.Errorf("least %d and %d, required %q and %q", bounded.least, needs.least, bounded.required, needs.required)
 	}
 }
 
@@ -491,6 +510,7 @@ var ecmaScriptPatterns = []struct {
 	{`^\p{sc=Latin}+$`, []string{"abc", "Élodie"}, []string{"αβγ"}},
 	{`^\p{Script=Han}+$`, []string{"日本"}, []string{"abc"}},
 	{`^\P{Script=Latin}$`, []string{"α"}, []string{"a"}},
+	{`^\p{sc=Grek}\p{Script=Latn}\p{sc=Qaac}$`, []string{"αaⲀ"}, []string{"aαⲀ"}},
 	{`^[\p{L}\d '-]+$`, []string{"Jean-Luc O'Neil 2"}, []string{"a_b"}},
 	{`^[^\p{L}]$`, []string{"1"}, []string{"a"}},
 	{`[0-9]+`, []string{"order 12345"}, []string{"no digits", ""}},
@@ -518,6 +538,22 @@ var ecmaScriptSyntaxErrors = []string{
 }
 
 var unsupportedPatterns = []string{
-	`a(?=b)`, `a(?!b)`, `(?<=a)b`, `(?<!a)b`, `(?<n>a)`, `(a)\1`, `(?<n>a)\k<n>`, `(?i:a)`, `\p{Emoji}`, `\p{Script=Grek}`, `\p{scx=Greek}`,
+	`a(?=b)`, `a(?!b)`, `(?<=a)b`, `(?<!a)b`, `(?<n>a)`, `(a)\1`, `(?<n>a)\k<n>`, `(?i:a)`, `\p{Emoji}`, `\p{scx=Greek}`,
 	`\p{Script_Extensions=Greek}`, `\p{Any}`, `\p{ASCII}`, `\p{Alphabetic}`, `a{1001}`, `(a{1000}){1000}`,
+}
+
+func (p *Pattern) simulate(s string) bool {
+	kernel, closed, at := p.kernel(), p.kernel(), atBegin
+	anchored := p.asserts(p.start, assertBegin)
+	for _, r := range s {
+		class := p.class(r)
+		if p.closure(closed, kernel, at|p.wordAt(class, beforeWord)) {
+			return true
+		}
+		if p.consume(kernel, closed, class) == 0 && anchored {
+			return false
+		}
+		at = p.wordAt(class, afterWord)
+	}
+	return p.closure(closed, kernel, at|atEnd)
 }

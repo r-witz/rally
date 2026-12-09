@@ -32,10 +32,12 @@ type Group struct {
 func (g *Group) Group() *Group { return &Group{core: g.core, parent: g} }
 
 // Errors declares errors that every route of the group can return. It must
-// be called before the group's first route.
+// be called before the group's first route, and before the API serves
+// requests.
 func (g *Group) Errors(errs ...error) *Group {
 	registration.Lock()
 	defer registration.Unlock()
+	g.core.checkNotServed("Errors")
 	if g.routes {
 		panic("rally: call Errors before adding routes")
 	}
@@ -76,7 +78,8 @@ func declare(where string, errs []error) []*problem {
 // that creates.
 //
 // Everything is analyzed here, once: misconfigurations panic at startup, and
-// requests only go through precompiled functions.
+// requests only go through precompiled functions. Routes are added before the
+// API serves its first request: Route panics afterwards.
 func (g *Group) Route[I, O any](method, path string, handler func(context.Context, I) (O, error)) *Route {
 	if handler == nil {
 		panic("rally: Route got a nil handler")
@@ -99,35 +102,42 @@ type Route struct {
 
 // Errors declares the errors the route's handler returns. Like Status, it
 // must be called before the API serves requests.
-// A handler returning an error whose status is not declared, nor sent by
-// rally itself, is a bug: the client gets a 500 and the error is logged.
+// A handler returning an error whose status and code the route does not
+// declare is a bug: the client gets a 500 and the error is logged.
 func (r *Route) Errors(errs ...error) *Route {
 	registration.Lock()
 	defer registration.Unlock()
+	r.core.checkNotServed(r.route)
 	r.addErrors(declare(r.route+": Errors", errs))
 	return r
 }
 
-// Doc describes the route in the document.
+// Doc describes the route in the document. Like Status, it must be called
+// before the API serves requests.
 func (r *Route) Doc(text string) *Route {
 	registration.Lock()
 	defer registration.Unlock()
+	r.core.checkNotServed(r.route)
 	r.doc.Description = text
 	return r
 }
 
-// Status sets the success status, between 200 and 399.
+// Status sets the success status, between 200 and 399. It panics once the
+// API has served a request, as Route, Errors, Doc and Deprecated do.
 func (r *Route) Status(code int) *Route {
 	registration.Lock()
 	defer registration.Unlock()
+	r.core.checkNotServed(r.route)
 	r.setStatus(code)
 	return r
 }
 
-// Deprecated marks the route as deprecated in the document.
+// Deprecated marks the route as deprecated in the document. Like Status, it
+// must be called before the API serves requests.
 func (r *Route) Deprecated() *Route {
 	registration.Lock()
 	defer registration.Unlock()
+	r.core.checkNotServed(r.route)
 	r.doc.Deprecated = true
 	return r
 }
@@ -143,11 +153,11 @@ type plan struct {
 	bodyDec decFunc
 	maxBody int64
 
-	status      int
-	errStatuses []int
-	headers     []headerWriter
-	setCookie   []int
-	outEnc      encFunc
+	status    int
+	codes     map[int][]string
+	headers   []headerWriter
+	setCookie []int
+	outEnc    encFunc
 }
 
 var methods = []string{
@@ -159,6 +169,7 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	registration.Lock()
 	defer registration.Unlock()
 	route := method + " " + path
+	c.checkNotServed(route)
 	switch {
 	case !slices.Contains(methods, method):
 		panic(fmt.Errorf("rally: %s: unsupported method %q: use one of %s", route, method, strings.Join(methods, ", ")))
@@ -174,33 +185,6 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 		panic(fmt.Errorf("rally: %s: its operation ID %q, made from the method and the path, is already the one of %s: rename one of the paths", route, id, prev))
 	}
 
-	p := &plan{maxBody: c.config.MaxBody}
-	doc := &opDoc{OperationID: id, Responses: map[string]*response{}}
-	r := &Route{core: c, route: route, method: method, path: path, id: id, plan: p, doc: doc, codes: map[int][]string{}}
-	var declared []*problem
-	for x := g; x != nil; x = x.parent {
-		x.routes = true
-		declared = append(slices.Clip(x.errors), declared...)
-	}
-
-	c.registry.claims = map[reflect.Type]typeUse{}
-	r.compileInput(in)
-	r.compileOutput(out)
-	status := http.StatusOK
-	if p.outEnc == nil && method != http.MethodHead {
-		status = http.StatusNoContent
-	}
-	r.setStatus(status)
-	rallyErrors := []*problem{errParamsInvalid, errTooManyParams}
-	if p.bodyDec != nil {
-		rallyErrors = append(rallyErrors, errMalformedJSON, errBodyRequired, errBodyUnreadable, errBodyTooLarge, errUnsupportedMediaType, errBodyInvalid)
-	}
-	if p.outEnc != nil {
-		rallyErrors = append(rallyErrors, errNotAcceptable)
-	}
-	r.addErrors(append(rallyErrors, errUnexpected))
-	r.addErrors(declared)
-
 	docPath := strings.ReplaceAll(strings.ReplaceAll(path, "...}", "}"), "{$}", "")
 	template := docPath
 	for _, name := range pathParams(docPath) {
@@ -209,7 +193,60 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	if other, ok := c.templates[template]; ok && other != docPath {
 		panic(fmt.Errorf("rally: %s: OpenAPI cannot tell %s and %s apart, which differ only by parameter names: use the same names", route, docPath, other))
 	}
+
+	p := &plan{maxBody: c.config.MaxBody}
+	doc := &opDoc{OperationID: id, Responses: map[string]*response{}}
+	r := &Route{core: c, route: route, method: method, path: path, id: id, plan: p, doc: doc, codes: map[int][]string{}}
+	var declared []*problem
+	for x := g; x != nil; x = x.parent {
+		declared = append(slices.Clip(x.errors), declared...)
+	}
+
+	c.registry.claims = map[reflect.Type]typeUse{}
+	c.registry.added = c.registry.added[:0]
+	defer func() {
+		if v := recover(); v != nil {
+			for _, name := range c.registry.added {
+				delete(c.registry.schemas, name)
+				delete(c.registry.types, name)
+			}
+			panic(v)
+		}
+	}()
+	r.compileInput(in)
+	r.compileOutput(out)
+	if method == http.MethodHead && p.outEnc != nil {
+		panic(fmt.Errorf("rally: %s: a HEAD response has no body, but the output has json fields: keep header fields only", route))
+	}
+	status := http.StatusOK
+	if p.outEnc == nil && method != http.MethodHead {
+		status = http.StatusNoContent
+	}
+	r.setStatus(status)
+	rallyErrors := []*problem{errParamsInvalid, errTooManyParams}
+	if p.bodyDec != nil {
+		rallyErrors = append(rallyErrors, errMalformedJSON, errBodyRequired, errBodyUnreadable, errBodyTooLarge, errUnsupportedMediaType, errBodyInvalid)
+	} else {
+		rallyErrors = append(rallyErrors, errBodyNotAllowed)
+	}
+	if p.outEnc != nil {
+		rallyErrors = append(rallyErrors, errNotAcceptable)
+	}
+	r.addErrors(append(rallyErrors, errUnexpected))
+	r.addErrors(declared)
+
+	p.codes = r.codes
 	c.mux.Handle(route, newOp(p))
+	if tail, ok := strings.CutSuffix(path, "/{$}"); ok && tail != "" {
+		c.tails[method+" "+tail] = false
+	} else if tail, ok := strings.CutSuffix(path, "...}"); ok {
+		if tail = tail[:strings.LastIndex(tail, "/{")]; tail != "" {
+			c.tails[method+" "+tail] = false
+		}
+	}
+	for x := g; x != nil; x = x.parent {
+		x.routes = true
+	}
 	c.templates[template] = docPath
 	if c.doc.Paths[docPath] == nil {
 		c.doc.Paths[docPath] = pathItem{}
@@ -224,9 +261,6 @@ func (r *Route) addErrors(ps []*problem) {
 	for _, p := range ps {
 		if !slices.Contains(r.codes[p.Status], p.Code) {
 			r.codes[p.Status] = append(r.codes[p.Status], p.Code)
-		}
-		if !slices.Contains(r.plan.errStatuses, p.Status) {
-			r.plan.errStatuses = append(r.plan.errStatuses, p.Status)
 		}
 		r.doc.Responses[strconv.Itoa(p.Status)] = &response{
 			Description: http.StatusText(p.Status) + ": " + strings.Join(r.codes[p.Status], ", "),
@@ -265,6 +299,8 @@ func operationID(method, path string) string {
 }
 
 var cookiesType = reflect.TypeFor[[]*http.Cookie]()
+
+var managedHeaders = []string{"Content-Type", "Content-Length", "Transfer-Encoding", "Connection", "Keep-Alive", "Proxy-Connection", "Te", "Trailer", "Upgrade"}
 
 func bodiless(status int) bool {
 	return status == http.StatusNoContent || status == http.StatusResetContent || status == http.StatusNotModified
@@ -332,6 +368,9 @@ func (r *Route) compileOutput(t reflect.Type) {
 		}
 		checkTags(where, f.Tag, responseHeaderTags)
 		key := checkHeaderName(name, where)
+		if slices.Contains(managedHeaders, key) {
+			panic(fmt.Errorf("rally: response header %s of %s cannot be set by a handler: rally or net/http sets it", name, r.route))
+		}
 		switch {
 		case slices.ContainsFunc(p.headers, func(h headerWriter) bool { return h.key == key }) || key == "Set-Cookie" && p.setCookie != nil:
 			panic(fmt.Errorf("rally: response header %s of %s is declared twice", name, r.route))
