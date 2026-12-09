@@ -237,6 +237,13 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 
 	p.codes = r.codes
 	c.mux.Handle(route, newOp(p))
+	if tail, ok := strings.CutSuffix(path, "/{$}"); ok && tail != "" {
+		c.tails[method+" "+tail] = false
+	} else if tail, ok := strings.CutSuffix(path, "...}"); ok {
+		if tail = tail[:strings.LastIndex(tail, "/{")]; tail != "" {
+			c.tails[method+" "+tail] = false
+		}
+	}
 	for x := g; x != nil; x = x.parent {
 		x.routes = true
 	}

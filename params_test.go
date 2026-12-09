@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -480,5 +481,33 @@ func TestIsTokenChar(t *testing.T) {
 		if want := strings.IndexByte(tchar, byte(c)) >= 0; isTokenChar(byte(c)) != want {
 			t.Errorf("isTokenChar(%q) = %v", byte(c), !want)
 		}
+	}
+}
+
+func TestPathParamsDocumentedNonEmpty(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/p/{s}/{n}/{a}", handle[struct {
+		S string     `path:"s"`
+		N int        `path:"n"`
+		A netip.Addr `path:"a"`
+		Q string     `query:"q" default:""`
+	}, struct{}])
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Parameters []struct {
+				Name   string
+				Schema struct{ MinLength *int }
+			}
+		}
+	}
+	if err := json.Unmarshal(api.OpenAPI(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, p := range doc.Paths["/p/{s}/{n}/{a}"]["get"].Parameters {
+		got[p.Name] = p.Schema.MinLength != nil && *p.Schema.MinLength == 1
+	}
+	if want := map[string]bool{"s": true, "n": false, "a": true, "q": false}; !maps.Equal(got, want) {
+		t.Errorf("minLength 1 on %v, want %v", got, want)
 	}
 }

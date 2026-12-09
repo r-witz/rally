@@ -105,6 +105,10 @@ func (p *plan) readInput(w http.ResponseWriter, r *http.Request, in reflect.Valu
 	if len(p.params) > 0 || r.URL.RawQuery != "" {
 		p.bindParams(d, r, in)
 	}
+	if d.emptyPath {
+		writeProblem(w, errNoRoute)
+		return false
+	}
 	var pr *problem
 	if p.bodyDec != nil {
 		pr = p.readBody(d, r, in, len(ct) == 1)
@@ -147,6 +151,7 @@ var (
 	errBodyTooLarge         = newProblem(http.StatusRequestEntityTooLarge, "bodyTooLarge")
 	errUnsupportedMediaType = newProblem(http.StatusUnsupportedMediaType, "unsupportedMediaType")
 	errBodyNotAllowed       = newProblem(http.StatusBadRequest, "bodyNotAllowed")
+	errNoRoute              = newProblem(http.StatusNotFound, "notFound")
 )
 
 func (p *plan) readBody(d *decodeState, r *http.Request, in reflect.Value, hasContentType bool) *problem {

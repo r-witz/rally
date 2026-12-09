@@ -93,6 +93,9 @@ func newParamBinder(r *Route, f reflect.StructField, index []int) (paramBinder, 
 	} else {
 		b.one = paramSetter(where, t, rules)
 	}
+	if k := kindOf(t); in == inPath && (k == kindString || k == kindText) && s.MinLength == nil {
+		s.MinLength = new(1)
+	}
 	b.def, b.hasDef = f.Tag.Lookup("default")
 	b.required = in == inPath || !b.hasDef && kindOf(t) != kindPointer
 	if b.hasDef {
@@ -142,8 +145,11 @@ func (p *plan) bindParams(d *decodeState, r *http.Request, in reflect.Value) {
 		present := false
 		switch b.in {
 		case inPath:
-			s = r.PathValue(b.name)
-			present = s != ""
+			if s = r.PathValue(b.name); s == "" {
+				d.emptyPath = true
+				continue
+			}
+			present = true
 		case inQuery:
 			if query != nil {
 				if query[i].bad {

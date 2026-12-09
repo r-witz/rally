@@ -69,7 +69,8 @@ type ListNotesInput struct {
 - **A parameter** is a string, a boolean, a number, a `time.Time` or an `encoding.TextUnmarshaler` type, such as `uuid.UUID` from the standard `uuid` package or `netip.Addr`. A pointer to one of those is nil when the parameter is absent.
 - **Query parameters** can also be slices, sent as repeated keys.
 - **A parameter is required** unless it has a `default` or is a pointer. A list too: `default:""` makes it empty when absent.
-- **Path parameters** are always required, and each `{name}` of the path needs a field tagged `path:"name"`.
+- **Path parameters** are always required and never empty (`/files/` gets a 404 for `/files/{path...}`), and each `{name}` of the path needs a field tagged `path:"name"`.
+- **An empty value** of a text type such as `netip.Addr` is a `minLength` error, in parameters and bodies alike: such types read `""` as their zero value.
 - **Cookies** are read from the `Cookie` header exactly as sent, without percent-decoding. Cookies that are not parameters are ignored.
 - **Embedded structs** are searched for parameters too, e.g. a shared `Pagination`.
 
@@ -279,7 +280,8 @@ The codes rally sends itself:
 | 400 | `malformedJson` | The body is not valid JSON. |
 | 400 | `bodyRequired` | The body is empty. |
 | 400 | `bodyUnreadable` | The body could not be read. |
-| 404 | `notFound` | No route has this path. |
+| 400 | `bodyNotAllowed` | A body was sent to a route without body fields. |
+| 404 | `notFound` | No route has this path, or the path is not in canonical form. |
 | 405 | `methodNotAllowed` | The path exists, but not with this method. |
 | 406 | `notAcceptable` | `Accept` excludes `application/json`. |
 | 413 | `bodyTooLarge` | The body is larger than `MaxBody`. |
@@ -295,6 +297,7 @@ With `Config.Docs`, rally serves the document at `/openapi.json`, and a [Scalar]
 - **Configuration.** `Config` gives the title and the version, both required, and optionally a description and servers.
 - **Names.** Named structs become components (`Page[User]` becomes `PageUser`); anonymous bodies are named after their operation (`PostNotesRequest`).
 - **Schemas.** Request schemas show `required`, rules and defaults as the decoder applies them. Response schemas mark as `required` what is always written. A pointer without `omitempty` is nullable; nil slices and maps are sent as `[]` and `{}`.
+- **Strings.** Path parameters and text types (other than `time.Time` and `uuid.UUID`) have `minLength: 1` in requests, since an empty value is rejected.
 - **Statuses.** Every status a client can get is documented: 400 and 500 on every route; 406 on routes with a response body; 413, 415 and 422 on routes with a request body; the success status and the declared errors, each described by its codes.
 
 Tool tests:
@@ -346,6 +349,8 @@ admin := rally.New(rally.Config{Title: "Admin API", Version: "1.0.0", Servers: [
 mux := http.NewServeMux()
 mux.Handle("/admin/", http.StripPrefix("/admin", admin)) // the document is at /admin/openapi.json, the reference at /admin/docs
 ```
+
+A mux in front of the API redirects paths that are not in canonical form (`//`, `/./`) with a 307 before rally sees them; the API alone answers them with a 404.
 
 ### Query strings in middlewares
 
