@@ -88,7 +88,7 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 
 | # | Behaviour | Reference | Class | Test | Status |
 |---|---|---|---|---|---|
-| 5.1 | Path parameters are percent-decoded once by ServeMux and always required. | OAS 3.2.1 Parameter Object (path parameters required) | R | `TestProtocol` | ✅ |
+| 5.1 | Path parameters are percent-decoded once by ServeMux, always required, and never empty: an empty rest (`/files/` for `/files/{p...}`) gets a 404, and string path parameters are documented with `minLength: 1`. Text that is not UTF-8 is a 400 (`syntax`), in headers too. | OAS 3.2.1 Parameter Object (path parameters required) | R | `TestProtocol`, `TestPathsAreNotRedirected`, `TestParamsMustBeUTF8` | ✅ |
 | 5.2 | A header parameter sent in several field lines is a 400 (`duplicate`). | RFC 9110 §5.3 (a sender MUST NOT repeat a field that is not a list) | S | `TestProtocol`, `TestMalformedQueries` | ✅ |
 | 5.3 | An empty header is the empty value, as `?q=` (row 4.8). | RFC 9110 §5.5 (empty field values are legal) | R | `TestProtocol` | ✅ |
 | 5.4 | A cookie parameter is the value of the pair with its name in the `Cookie` header, as sent: not percent-decoded, and surrounding double quotes are part of the value. Names are compared exactly; a name with spaces around it is a 400 (row 5.6). | RFC 6265 §4.1.1 (the cookie-value production includes the double quotes), §5.2 (user agents store the value as received, stripping whitespace only; only attribute names are case-insensitive), §5.4; OAS 3.2.1 Parameter Object ("any apparent percent-encoding MUST NOT be decoded" for `style: cookie`) | R | `TestProtocol`, `TestCookies` | ✅ |
@@ -116,6 +116,7 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 | 7.3 | `OPTIONS` on an existing path gets a 204 with `Allow`; CORS preflights are left to a middleware wrapping the API. | RFC 9110 §9.3.7 (servers need not implement OPTIONS; when they do, they SHOULD send Allow) | S | `TestProtocol`, `TestUnknownRoutes` | ✅ |
 | 7.4 | Only `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `QUERY` and `OPTIONS` are accepted; any other method panics, lower-case ones included (methods are case-sensitive). Each is documented under its own field of the path, `QUERY` under `query`. | RFC 9110 §9; RFC 5789 (PATCH); RFC 10008 (QUERY); OAS 3.2.1 Path Item Object (`query`) | P | `TestProtocol`, `TestRegistrationPanics` | ✅ |
 | 7.5 | A path ending with `/` panics at registration (no redirect, no subtree). | rally policy; Go 1.26 redirects with 307 | P | `TestRegistrationPanics` | ✅ |
+| 7.6 | A path that is not in canonical form (`//`, `/./`, `/../`), or that only a route ending with `{name...}` or `{$}` would match with a trailing slash added (`/files` for `/files/{p...}`, `/x` for `/x/{$}`), gets a 404 instead of the 307 redirect of ServeMux. An absolute-form request without a path (`GET http://host`) is served as `/`. | rally policy; RFC 9110 §4.2.3 (an empty path is equivalent to `/`); Go 1.26 redirects with 307 | P | `TestPathsAreNotRedirected`, `TestRestRoutesBesideWildcards`, `TestRestRouteThatServeMuxRefuses`, `TestAbsoluteFormWithoutPath` | ✅ |
 | 7.7 | The first request freezes the API: adding a route, or calling `Status`, `Errors`, `Doc` or `Deprecated`, then panics. | rally policy | P | `TestFrozenAfterServing` | ✅ |
 
 ## 8. Responses

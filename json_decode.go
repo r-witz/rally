@@ -51,6 +51,7 @@ type decodeState struct {
 	query   []queryValue
 
 	pointerBytes int
+	emptyPath    bool
 }
 
 func (d *decodeState) decode(dec decFunc, data []byte, v reflect.Value, in string) (err error) {
