@@ -553,6 +553,9 @@ func (p *patternParser) property() []runeRange {
 		}
 		table = unicode.Categories[value]
 	case "sc", "Script":
+		if long, ok := scriptAliases[value]; ok {
+			value = long
+		}
 		table = unicode.Scripts[value]
 	}
 	if table == nil {

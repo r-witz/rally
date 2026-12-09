@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 type compiled struct {
@@ -38,6 +39,21 @@ func checkPattern(t *testing.T, p compiled, source, s string, want bool) {
 	}
 	if forward.backward != nil && forward.backward.matchesBackward(s) != want {
 		t.Errorf("pattern %q, string %q: read backward %v, want %v", source, s, !want, want)
+	}
+}
+
+func TestScriptAliases(t *testing.T) {
+	named := map[string]bool{}
+	for alias, long := range scriptAliases {
+		if unicode.Scripts[long] == nil {
+			t.Errorf("%s is an alias of %s, which unicode does not have", alias, long)
+		}
+		named[long] = true
+	}
+	for long := range unicode.Scripts {
+		if !named[long] && len(long) != 4 {
+			t.Errorf("script %s has no short name", long)
+		}
 	}
 }
 
@@ -494,6 +510,7 @@ var ecmaScriptPatterns = []struct {
 	{`^\p{sc=Latin}+$`, []string{"abc", "Élodie"}, []string{"αβγ"}},
 	{`^\p{Script=Han}+$`, []string{"日本"}, []string{"abc"}},
 	{`^\P{Script=Latin}$`, []string{"α"}, []string{"a"}},
+	{`^\p{sc=Grek}\p{Script=Latn}\p{sc=Qaac}$`, []string{"αaⲀ"}, []string{"aαⲀ"}},
 	{`^[\p{L}\d '-]+$`, []string{"Jean-Luc O'Neil 2"}, []string{"a_b"}},
 	{`^[^\p{L}]$`, []string{"1"}, []string{"a"}},
 	{`[0-9]+`, []string{"order 12345"}, []string{"no digits", ""}},
@@ -521,7 +538,7 @@ var ecmaScriptSyntaxErrors = []string{
 }
 
 var unsupportedPatterns = []string{
-	`a(?=b)`, `a(?!b)`, `(?<=a)b`, `(?<!a)b`, `(?<n>a)`, `(a)\1`, `(?<n>a)\k<n>`, `(?i:a)`, `\p{Emoji}`, `\p{Script=Grek}`, `\p{scx=Greek}`,
+	`a(?=b)`, `a(?!b)`, `(?<=a)b`, `(?<!a)b`, `(?<n>a)`, `(a)\1`, `(?<n>a)\k<n>`, `(?i:a)`, `\p{Emoji}`, `\p{scx=Greek}`,
 	`\p{Script_Extensions=Greek}`, `\p{Any}`, `\p{ASCII}`, `\p{Alphabetic}`, `a{1001}`, `(a{1000}){1000}`,
 }
 
