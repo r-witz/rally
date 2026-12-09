@@ -215,6 +215,8 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	rallyErrors := []*problem{errParamsInvalid, errTooManyParams}
 	if p.bodyDec != nil {
 		rallyErrors = append(rallyErrors, errMalformedJSON, errBodyRequired, errBodyUnreadable, errBodyTooLarge, errUnsupportedMediaType, errBodyInvalid)
+	} else {
+		rallyErrors = append(rallyErrors, errBodyNotAllowed)
 	}
 	if p.outEnc != nil {
 		rallyErrors = append(rallyErrors, errNotAcceptable)

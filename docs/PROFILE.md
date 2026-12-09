@@ -36,7 +36,7 @@ This file is the specification of rally: every behaviour visible to a client or 
 | 1.10 | Bodies over `MaxBody` (1 MiB by default) get a 413. | RFC 9110 §15.5.14 | P | `TestProtocol`, `TestBodyReading` | ✅ |
 | 1.11 | Every problem is reported, up to 100 (and 16 KiB of pointers), in one response. A body still malformed after the cap gets a 400 `malformedJson`, its last item being `syntax`. | — | P | `TestProtocol`, `TestDecodeMaxErrors`, `TestErrorCap` | ✅ |
 | 1.12 | `minProperties` and `maxProperties` apply to maps; every map in a request body needs `maxProperties` (members past it are skipped, not decoded), as every list needs `maxItems` (row 11.3). | JSON Schema Validation §6.5.1, §6.5.2 | R, P | `TestExclusiveBoundsAndMultipleOf`, `TestJSONSchemaSuite` | ✅ |
-| 1.13 | A route with body fields requires a body: an absent body gets a 400, and `null` or any non-object a 422. The document says `required: true`. | OAS 3.2.1 Request Body Object (`required`) | R | `TestBodies` | ✅ |
+| 1.13 | A route with body fields requires a body: an absent body gets a 400, and `null` or any non-object a 422. The document says `required: true`. A route without body fields rejects a body (`Content-Length` above 0, or at least one byte when chunked) with a 400 `bodyNotAllowed`. | OAS 3.2.1 Request Body Object (`required`) | R | `TestBodies`, `TestBodyNotAllowed` | ✅ |
 
 ## 2. Numbers
 

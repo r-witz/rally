@@ -212,8 +212,9 @@ Each of these is answered with a [problem](#errors) that lists every error (up t
 | Status | When |
 |---|---|
 | `400` | A query parameter is unknown. A parameter is repeated (unless it is a list), malformed, or breaks its type or rules. A header is sent twice. |
-| `400` | The JSON is malformed, or the body is missing. |
-| `406` | `Accept` excludes `application/json` on a route that answers with a body. |
+| `400` | The JSON is malformed, or the body is missing. A body is sent to a route without body fields. |
+| `404` | The path is not in canonical form (`//`, `/./`, `/../`): it is not redirected. |
+| `406` | `Accept` excludes `application/json` on a route that answers with a body. A malformed `q` value (`q=abc`, `q=1.5`) counts as excluding. |
 | `413` | The body is larger than `Config.MaxBody` (1 MiB by default). |
 | `415` | A body has no `Content-Type`, a malformed one (`application/json; charset`), or one that is neither `application/json` nor `+json`. |
 | `422` | The body breaks its schema. When a parameter is invalid too, the status is `400` and the errors of both are listed. |
