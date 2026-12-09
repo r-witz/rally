@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -57,12 +58,20 @@ type errorCode string
 // Errors of the routes that return it, and return it. Only constants compile,
 // so clients never get text built at run time. Wrapping the error with %w
 // keeps it for errors.Is and logs; the client still gets the code alone.
+// Error panics on a status outside 400-599 or without a standard reason
+// phrase, and on a code that rally sends itself, such as "notFound".
 func Error(status int, code errorCode) error {
 	if status < 400 || status > 599 {
 		panic("rally: Error needs a status between 400 and 599")
 	}
 	if !camelCase(string(code)) {
 		panic(fmt.Errorf("rally: Error code %q is not camelCase: use ASCII letters and digits, starting with a lower-case letter, such as \"noteNotFound\"", code))
+	}
+	if slices.Contains(rallyCodes, string(code)) {
+		panic(fmt.Errorf("rally: Error code %q is sent by rally itself: use a code of your own, such as \"noteNotFound\"", code))
+	}
+	if http.StatusText(status) == "" {
+		panic(fmt.Errorf("rally: Error status %d has no standard reason phrase, which is the problem's title: use a registered status", status))
 	}
 	return newProblem(status, string(code))
 }
@@ -98,6 +107,9 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 var errUnexpected = newProblem(http.StatusInternalServerError, "internalError")
+
+var rallyCodes = []string{"internalError", "notFound", "methodNotAllowed", "validationFailed", "tooManyQueryParameters", "notAcceptable",
+	"malformedJson", "bodyRequired", "bodyUnreadable", "bodyTooLarge", "unsupportedMediaType", "bodyNotAllowed"}
 
 func recoverPanic(w http.ResponseWriter, r *http.Request) {
 	v := recover()

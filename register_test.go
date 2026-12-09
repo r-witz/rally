@@ -511,6 +511,8 @@ func TestRegistrationPanics(t *testing.T) {
 		{"HEAD with a body", "a HEAD response has no body", func(api *API) {
 			api.Group().Route(http.MethodHead, "/x", handle[struct{}, sBody])
 		}},
+		{"Error with a code of rally", "is sent by rally itself", func(*API) { _ = Error(404, "notFound") }},
+		{"Error without a reason phrase", "has no standard reason phrase", func(*API) { _ = Error(499, "clientGone") }},
 		{"minLength 0 on a text type", "minLength 0 has no effect on", routeBody[struct {
 			A netip.Addr `json:"a" minLength:"0"`
 		}]},
