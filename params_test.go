@@ -386,6 +386,19 @@ func hasCode(got []string, code string) bool {
 	return slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, code) })
 }
 
+func TestMalformedQueryValueIsNotMissing(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/q", handle[struct {
+		A string `query:"a"`
+		B string `query:"b" default:"x"`
+		C int    `query:"c" default:"1"`
+	}, struct{}])
+	got := problems(do(api, http.MethodGet, "/q?a=%FF&b=%zz&c=%zz", ""))
+	if want := []string{"query.a: syntax", "query.b: syntax", "query.c: syntax"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
 func TestEmptyTextRejected(t *testing.T) {
 	api := newAPI()
 	api.Group().Route(http.MethodPost, "/t", handle[struct {

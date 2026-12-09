@@ -532,8 +532,8 @@ func TestDecodeMaxErrors(t *testing.T) {
 
 	in = `{"` + strings.Repeat("k", 4096) + `":[` + strings.TrimSuffix(strings.Repeat(`"x",`, 50), ",") + `]}`
 	_, errs, err = ourDecode[map[string][]int](t, in)
-	if err != nil || len(errs) != 4 {
-		t.Errorf("got %d errors (%v), want 4: their pointers pass %d bytes", len(errs), err, maxPointerBytes)
+	if err != nil || len(errs) != 3 {
+		t.Errorf("got %d errors (%v), want 3: a fourth pointer would pass %d bytes", len(errs), err, maxPointerBytes)
 	}
 }
 
@@ -930,5 +930,17 @@ func TestUnicodeBoundaries(t *testing.T) {
 	}
 	if _, _, err := ourDecode[s](t, "{\"s\":\"ab\xef\xbf\xbe\"}"); err == nil || !strings.HasSuffix(err.Error(), "at offset 8") {
 		t.Errorf("noncharacter: %v", err)
+	}
+}
+
+func TestCheckSyntaxAfterTheCap(t *testing.T) {
+	type s struct {
+		Items []int `json:"items" maximum:"0"`
+	}
+	in := `{"items":[` + strings.TrimSuffix(strings.Repeat("1,", 200), ",") + "]}"
+	for tail, ok := range map[string]bool{"": true, " \n": true, "x": false, "]": false} {
+		if _, _, err := ourDecode[s](t, in+tail); (err == nil) != ok {
+			t.Errorf("%q after the cap: %v", tail, err)
+		}
 	}
 }

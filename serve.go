@@ -81,26 +81,46 @@ func (p *plan) readInput(w http.ResponseWriter, r *http.Request, in reflect.Valu
 		writeProblem(w, errTooManyParams)
 		return false
 	}
+	var ct []string
+	if p.bodyDec != nil {
+		ct = r.Header["Content-Type"]
+		if pr := p.checkBodyHeaders(r, ct); pr != nil {
+			writeProblem(w, pr)
+			return false
+		}
+	}
 	if len(p.params) > 0 || r.URL.RawQuery != "" {
 		p.bindParams(d, r, in)
 	}
 	var pr *problem
 	if p.bodyDec != nil {
-		pr = p.readBody(d, r, in)
+		pr = p.readBody(d, r, in, len(ct) == 1)
 	}
-	if pr == nil {
-		if len(d.errs) == 0 {
-			return true
-		}
+	switch {
+	case pr == nil && len(d.errs) == 0:
+		return true
+	case pr == nil && d.errs[0].In == "body":
 		pr = errBodyInvalid
-		if d.errs[0].In != "body" {
-			pr = errParamsInvalid
-		}
+	case pr == nil:
+		pr = errParamsInvalid
+	case pr != errMalformedJSON:
+		writeProblem(w, pr)
+		return false
 	}
 	m := *pr
 	m.Errors = d.errs
 	writeProblem(w, &m)
 	return false
+}
+
+func (p *plan) checkBodyHeaders(r *http.Request, ct []string) *problem {
+	if len(ct) > 1 || len(ct) == 1 && !isJSONMediaType(ct[0]) {
+		return errUnsupportedMediaType
+	}
+	if r.ContentLength > p.maxBody {
+		return errBodyTooLarge
+	}
+	return nil
 }
 
 var (
@@ -115,14 +135,7 @@ var (
 	errUnsupportedMediaType = newProblem(http.StatusUnsupportedMediaType, "unsupportedMediaType")
 )
 
-func (p *plan) readBody(d *decodeState, r *http.Request, in reflect.Value) *problem {
-	ct := r.Header["Content-Type"]
-	if len(ct) > 1 || len(ct) == 1 && !isJSONMediaType(ct[0]) {
-		return errUnsupportedMediaType
-	}
-	if r.ContentLength > p.maxBody {
-		return errBodyTooLarge
-	}
+func (p *plan) readBody(d *decodeState, r *http.Request, in reflect.Value, hasContentType bool) *problem {
 	announced := int(min(max(r.ContentLength+1, 4096), 64<<10))
 	buf, err := readAll(r.Body, slices.Grow(d.body[:0], announced), p.maxBody)
 	d.body = buf
@@ -135,10 +148,13 @@ func (p *plan) readBody(d *decodeState, r *http.Request, in reflect.Value) *prob
 	if len(buf) == 0 {
 		return errBodyRequired
 	}
-	if len(ct) == 0 {
+	if !hasContentType {
 		return errUnsupportedMediaType
 	}
 	if err := d.decode(p.bodyDec, buf, in, "body"); err != nil {
+		if len(d.errs) == maxErrors {
+			d.errs = d.errs[:maxErrors-1]
+		}
 		d.errs = append(d.errs, errorDetail{Code: "syntax", In: "body"})
 		return errMalformedJSON
 	}

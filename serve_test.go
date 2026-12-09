@@ -2,7 +2,9 @@ package rally
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -322,6 +324,26 @@ func TestSetCookieRules(t *testing.T) {
 	}
 }
 
+func TestContentTypeAndLengthChecks(t *testing.T) {
+	api := New(Config{Title: "T", Version: "1", MaxBody: 7})
+	routeBody[struct {
+		N int `json:"n"`
+	}](api)
+	r := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"n":1}`))
+	r.Header["Content-Type"] = []string{"application/json", "application/json"}
+	w := httptest.NewRecorder()
+	api.ServeHTTP(w, r)
+	if w.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("two Content-Type fields: %d", w.Code)
+	}
+	if w := do(api, http.MethodPost, "/x", `{"n":1}`); w.Code != http.StatusNoContent {
+		t.Errorf("a body of MaxBody bytes: %d %s", w.Code, w.Body)
+	}
+	if w := do(api, http.MethodPost, "/x", `{"n":12}`); w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("one byte over MaxBody: %d", w.Code)
+	}
+}
+
 func TestInvalidMapKeyInResponse(t *testing.T) {
 	api := newAPI()
 	api.Group().Route(http.MethodGet, "/m", returns(struct {
@@ -329,6 +351,69 @@ func TestInvalidMapKeyInResponse(t *testing.T) {
 	}{map[string]int{"a\xff": 1, "a\xfe": 2}}, nil))
 	if w := do(api, http.MethodGet, "/m", ""); w.Code != http.StatusInternalServerError {
 		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestErrorsOnlyWithValidation(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodPost, "/b", handle[struct {
+		Q int `query:"q"`
+		N int `json:"n"`
+	}, struct{}])
+	if got := problemCode(t, do(api, http.MethodPost, "/b?q=x", "{}", "Content-Type", "text/plain")); got != "415 unsupportedMediaType 0" {
+		t.Errorf("415: %s", got)
+	}
+	if got := problemCode(t, do(api, http.MethodPost, "/b?q=x", "")); got != "400 bodyRequired 0" {
+		t.Errorf("bodyRequired: %s", got)
+	}
+}
+
+func TestErrorCap(t *testing.T) {
+	api := newAPI()
+	routeBody[struct {
+		L []int `json:"l" maxItems:"1000"`
+	}](api)
+	items := strings.Repeat(`"x",`, 150)
+	if got := problemCode(t, do(api, http.MethodPost, "/x", `{"l":[`+items+"1]}")); got != "422 validationFailed 100" {
+		t.Errorf("well-formed: %s", got)
+	}
+	if got := problemCode(t, do(api, http.MethodPost, "/x", `{"l":[`+items+"1]")); got != "400 malformedJson 100" {
+		t.Errorf("malformed after the cap: %s", got)
+	}
+	long := strings.Repeat("k", 200)
+	var b strings.Builder
+	b.WriteString("{")
+	for i := range 150 {
+		fmt.Fprintf(&b, `"%s%d":1,`, long, i)
+	}
+	b.WriteString(`"l":[]}`)
+	w := do(api, http.MethodPost, "/x", b.String())
+	var p struct{ Errors []struct{ Pointer string } }
+	_ = json.Unmarshal(w.Body.Bytes(), &p)
+	total := 0
+	for _, e := range p.Errors {
+		total += len(e.Pointer)
+	}
+	if total > 16<<10 {
+		t.Errorf("pointers take %d bytes", total)
+	}
+	for _, e := range p.Errors {
+		if e.Pointer == "" {
+			t.Errorf("an error without its pointer among %d", len(p.Errors))
+			break
+		}
+	}
+	huge := strings.Repeat("k", 20000)
+	for _, body := range []string{
+		`{"` + huge + `":1,"l":[]}`,
+		`{"l":["x"],"` + huge + `":1}`,
+		`{"` + huge + `":{"a":1,"b":2},"l":["x"]}`,
+	} {
+		p.Errors = nil
+		_ = json.Unmarshal(do(api, http.MethodPost, "/x", body).Body.Bytes(), &p)
+		if len(p.Errors) != 1 || p.Errors[0].Pointer == "" {
+			t.Errorf("%.30s: %d errors, want 1 with its pointer", body, len(p.Errors))
+		}
 	}
 }
 

@@ -125,6 +125,7 @@ func (b *paramBinder) staticValue(t reflect.Type, where, name, s string) json.Ra
 type queryValue struct {
 	s     string
 	ok    bool
+	bad   bool
 	items []string
 }
 
@@ -145,6 +146,9 @@ func (p *plan) bindParams(d *decodeState, r *http.Request, in reflect.Value) {
 			present = s != ""
 		case inQuery:
 			if query != nil {
+				if query[i].bad {
+					continue
+				}
 				s, present, items = query[i].s, query[i].ok, query[i].items
 			}
 		case inHeader:
@@ -227,6 +231,7 @@ func (p *plan) parseQuery(d *decodeState, raw string) []queryValue {
 		s, ok := unescapeQuery(d, v)
 		switch {
 		case !ok:
+			values[i].ok, values[i].bad = true, true
 		case p.params[i].many != nil:
 			values[i].ok = true
 			values[i].items = append(values[i].items, s)
@@ -415,6 +420,7 @@ func sliceParamSetter(r *rules, elem func(*decodeState, string, reflect.Value)) 
 		}
 		v.Grow(len(values))
 		v.SetLen(len(values))
+		errs := len(d.errs)
 		for i, s := range values {
 			if len(d.errs) == maxErrors {
 				break
@@ -425,7 +431,7 @@ func sliceParamSetter(r *rules, elem func(*decodeState, string, reflect.Value)) 
 			d.addErr("maxItems", r.expMaxItems)
 		}
 		if r != nil {
-			r.checkArray(d, v)
+			r.checkArray(d, v, len(d.errs) == errs)
 		}
 	}
 }
