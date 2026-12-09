@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"math/rand/v2"
+	"net/http"
 	"reflect"
 	"runtime"
 	"slices"
@@ -879,3 +880,52 @@ type Embedded struct {
 }
 
 const complexReq = `{"string": "Benchmark", "int": 100, "float": 0.1, "bool": true, "time": "2023-01-01T00:00:00Z", "slice": ["a"], "sub": {"id": 1, "name": "SubItem"}, "sub_slice": [{"id": 1, "name": "Item"}], "map": {"k": {"id": 1, "name": "val"}}}`
+
+func TestNoncharactersRejected(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodPost, "/n", handle[struct {
+		Q string `query:"q" default:""`
+		S string `json:"s"`
+	}, struct{}])
+	for _, c := range []struct{ target, body, want string }{
+		{"/n", `{"s":"￾"}`, "400 malformedJson 1"},
+		{"/n", `{"s":"﷐"}`, "400 malformedJson 1"},
+		{"/n", `{"s":"🿿"}`, "400 malformedJson 1"},
+		{"/n", "{\"s\":\"\xef\xbf\xbe\"}", "400 malformedJson 1"},
+		{"/n", "{\"s\":\"\xf0\x9f\xbf\xbf\"}", "400 malformedJson 1"},
+		{"/n?q=%EF%B7%90", `{"s":"ok"}`, "400 validationFailed 1"},
+	} {
+		if got := problemCode(t, do(api, http.MethodPost, c.target, c.body)); got != c.want {
+			t.Errorf("%s %q: %s, want %s", c.target, c.body, got, c.want)
+		}
+	}
+	if w := do(api, http.MethodPost, "/n", "{\"s\":\"\xef\xbf\xbd\"}"); w.Code != http.StatusNoContent {
+		t.Errorf("U+FFFD: %d", w.Code)
+	}
+}
+
+func TestUnicodeBoundaries(t *testing.T) {
+	type s struct {
+		S string `json:"s"`
+	}
+	for body, ok := range map[string]bool{
+		`{"s":"\uFDCF"}`:           true,
+		`{"s":"\uFDD0"}`:           false,
+		`{"s":"\uFDEF"}`:           false,
+		`{"s":"\uFDF0"}`:           true,
+		`{"s":"\uFFFD"}`:           true,
+		`{"s":"\uD83D\uDC00"}`:     true,
+		`{"s":"\uD800\uDFFF"}`:     true,
+		`{"s":"\uD83D\uDBFF"}`:     false,
+		`{"s":"\uD83D\uE000"}`:     false,
+		"{\"s\":\"\xef\xb7\xaf\"}": false,
+		"{\"s\":\"\xef\xb7\xb0\"}": true,
+	} {
+		if _, _, err := ourDecode[s](t, body); (err == nil) != ok {
+			t.Errorf("%q: %v", body, err)
+		}
+	}
+	if _, _, err := ourDecode[s](t, "{\"s\":\"ab\xef\xbf\xbe\"}"); err == nil || !strings.HasSuffix(err.Error(), "at offset 8") {
+		t.Errorf("noncharacter: %v", err)
+	}
+}

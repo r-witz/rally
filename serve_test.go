@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"uuid"
@@ -229,6 +231,62 @@ func TestResponseHeaderValues(t *testing.T) {
 	}
 }
 
+func TestQValues(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/r", returns(struct {
+		N int `json:"n"`
+	}{}, nil))
+	for accept, want := range map[string]int{
+		"application/json;q=abc":    406,
+		"application/json;q=1.5":    406,
+		"application/json;q=0.0001": 406,
+		"application/json;q=":       406,
+		"application/json;q=0.001":  200,
+		"application/json;q=1.000":  200,
+		"application/json;q=.2":     200,
+		"application/json; q=0":     406,
+	} {
+		if w := do(api, http.MethodGet, "/r", "", "Accept", accept); w.Code != want {
+			t.Errorf("%q: %d, want %d", accept, w.Code, want)
+		}
+	}
+}
+
+func TestContentTypeGrammar(t *testing.T) {
+	api := newAPI()
+	routeBody[struct {
+		N int `json:"n"`
+	}](api)
+	for ct, want := range map[string]int{
+		"application/+json":                   415,
+		"application/json; charset":           415,
+		"application/json; =utf-8":            415,
+		"appli cation/json":                   415,
+		"application/json; charset=\"utf-8\"": 204,
+		"application/json;":                   204,
+		"application/problem+json":            204,
+		"application/json; a=b ;c=d":          204,
+		"application/json;;charset=utf-8":     204,
+		"application/json; a=\"\"":            204,
+		"application/json; a=\" \\\"\tb\"":    204,
+		"application/json; a=b c=d":           415,
+		"application/json;@a=b":               415,
+		"application/json; a=@b":              415,
+		"application/json; a=":                415,
+		"application/json; a=\"abc":           415,
+		"application/json; a=\"a\\":           415,
+		"application/json; a=\"a\\\"":         415,
+		"application/json; a=\"a\x01\"":       415,
+		"application/json; a=\"\x7f\"":        415,
+		"x y/a+json":                          415,
+		"application/a b+json":                415,
+	} {
+		if w := do(api, http.MethodPost, "/x", `{"n":1}`, "Content-Type", ct); w.Code != want {
+			t.Errorf("%q: %d, want %d", ct, w.Code, want)
+		}
+	}
+}
+
 func TestSetCookieRules(t *testing.T) {
 	for _, c := range []struct {
 		cookie *http.Cookie
@@ -272,4 +330,40 @@ func TestInvalidMapKeyInResponse(t *testing.T) {
 	if w := do(api, http.MethodGet, "/m", ""); w.Code != http.StatusInternalServerError {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
+}
+
+var (
+	qGrammar     = regexp.MustCompile(`^(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?|\.[0-9]{1,3})$`)
+	tchar        = "[!#$%&'*+\\-.^_`|~0-9A-Za-z]"
+	mediaGrammar = regexp.MustCompile("^[ \t]*(" + tchar + "+)/(" + tchar + "+)(?:[ \t]*;[ \t]*(?:" + tchar + "+=(?:" + tchar + "+|\"(?:[^\\x00-\\x08\\x0a-\\x1f\"\\\\\\x7f]|\\\\[\t\\x20-\\x7e\\x{80}-\\x{10FFFF}])*\"))?)*[ \t]*$")
+)
+
+func FuzzQValues(f *testing.F) {
+	for _, s := range []string{"0", "1", "0.5", ".2", "1.000", "1.001", "0.", "", "."} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, v string) {
+		want := false
+		if qGrammar.MatchString(v) {
+			x, _ := strconv.ParseFloat(v, 64)
+			want = x > 0
+		}
+		if got := nonzeroQ(v); got != want {
+			t.Errorf("nonzeroQ(%q) = %v, want %v", v, got, want)
+		}
+	})
+}
+
+func FuzzContentType(f *testing.F) {
+	for _, s := range []string{"application/json", "application/json; charset=utf-8", "text/plain", "application/problem+json;a=\"b\\\"c\"", " a/b ; ; x=y "} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, ct string) {
+		m := mediaGrammar.FindStringSubmatch(ct)
+		want := m != nil && (strings.EqualFold(m[1], "application") && strings.EqualFold(m[2], "json") ||
+			len(m[2]) > 5 && strings.EqualFold(m[2][len(m[2])-5:], "+json"))
+		if got := isJSONMediaType(ct); got != want {
+			t.Errorf("isJSONMediaType(%q) = %v, want %v", ct, got, want)
+		}
+	})
 }

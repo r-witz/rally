@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 type paramIn uint8
@@ -160,8 +159,13 @@ func (p *plan) bindParams(d *decodeState, r *http.Request, in reflect.Value) {
 		case inCookie:
 			v := r.Header["Cookie"]
 			n := len(v)
+			malformed := false
 			if n == 1 {
-				s, n = findCookie(v[0], b.name)
+				s, n, malformed = findCookie(v[0], b.name)
+			}
+			if malformed {
+				d.addErr("syntax", "")
+				continue
 			}
 			if n > 1 {
 				d.addErr("duplicate", "")
@@ -171,6 +175,10 @@ func (p *plan) bindParams(d *decodeState, r *http.Request, in reflect.Value) {
 				d.addErr("syntax", "")
 				continue
 			}
+		}
+		if present && (b.in == inPath || b.in == inHeader) && !validText(s) {
+			d.addErr("syntax", "")
+			continue
 		}
 		if !present {
 			if !b.hasDef {
@@ -242,7 +250,7 @@ func (p *plan) queryParam(rawKey string) int {
 
 func unescapeQuery(d *decodeState, s string) (string, bool) {
 	u, err := url.QueryUnescape(s)
-	if err != nil || !utf8.ValidString(u) {
+	if err != nil || !validText(u) {
 		d.addErr("syntax", "")
 		return "", false
 	}
@@ -259,20 +267,31 @@ func checkHeaderName(name, where string) string {
 }
 
 func isToken(name string) bool {
-	return name != "" && !strings.ContainsFunc(name, func(c rune) bool {
-		return !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.ContainsRune("!#$%&'*+-.^_`|~", c))
-	})
+	for i := range len(name) {
+		if !isTokenChar(name[i]) {
+			return false
+		}
+	}
+	return name != ""
 }
 
-func findCookie(header, name string) (value string, n int) {
+func isTokenChar(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0
+}
+
+func findCookie(header, name string) (value string, n int, malformed bool) {
 	for header != "" {
 		var pair string
 		pair, header, _ = strings.Cut(header, ";")
-		if k, v, ok := strings.Cut(strings.TrimSpace(pair), "="); ok && k == name {
+		k, v, ok := strings.Cut(strings.TrimSpace(pair), "=")
+		switch {
+		case ok && k == name:
 			value, n = v, n+1
+		case strings.TrimSpace(k) == name:
+			malformed = true
 		}
 	}
-	return value, n
+	return value, n, malformed
 }
 
 func validCookieValue(v string) bool {
