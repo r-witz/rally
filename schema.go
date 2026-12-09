@@ -16,6 +16,7 @@ type registry struct {
 	types   map[string]reflect.Type
 	uses    map[reflect.Type]typeUse
 	claims  map[reflect.Type]typeUse
+	added   []string
 	input   bool
 }
 
@@ -185,6 +186,9 @@ func (r *registry) structRef(t reflect.Type, hint string) *schema {
 	}
 	if other, ok := r.types[name]; ok && other != t {
 		panic(fmt.Errorf("rally: schema name %q is used by both %s and %s, rename one of them", name, other, t))
+	}
+	if _, ok := r.types[name]; !ok {
+		r.added = append(r.added, name)
 	}
 	r.types[name] = t
 	if _, ok := r.schemas[name]; !ok {
