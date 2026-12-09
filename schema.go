@@ -73,6 +73,9 @@ func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embed
 			}
 			panic(fmt.Errorf("rally: %s is optional (%s) but a %s cannot say it is absent: make it a *%s, or give it a default", where, opt, f.typ, f.typ))
 		}
+		if !r.input && f.omitEmpty && !f.omitZero && !omitsEmpty(f.typ) {
+			panic(fmt.Errorf("rally: %s: omitempty never omits a %s: use omitzero, or a pointer", where, f.typ))
+		}
 		responseOnly := !r.input && len(f.index) == 1 && (t.Name() != "" || !embedded)
 		if responseOnly && f.def != nil {
 			panic(fmt.Errorf("rally: the default of %s.%s has no effect: %s is only used in responses", t, f.goName, t))

@@ -125,8 +125,9 @@ type CreatedNote struct {
 }
 ```
 
-- **No body** is sent with 204, 205 and 304, nor when the output has no body fields.
-- **These mistakes** are logged and answered with a 500: an invalid `Set-Cookie` cookie; a response field with an `enum` whose value is outside the list; a handler error whose status the route does not declare (see [Errors](#errors)).
+- **No body** is sent with 204, 205 and 304, nor when the output has no body fields. A `HEAD` route has no body fields.
+- **`omitempty`** only applies to values that can be empty: on a `time.Time`, a `uuid.UUID` or a struct, it panics. Use `omitzero`, or a pointer.
+- **These mistakes** are logged and answered with a 500: an invalid `Set-Cookie` cookie (including `SameSite=None` without `Secure`, a `__Secure-` or `__Host-` cookie without what its prefix requires, and the fields only set on parsed cookies, such as `Raw`); a header value with a control character or surrounding spaces; a map key that is not UTF-8; a response field with an `enum` whose value is outside the list; a handler error whose status and code the route does not declare (see [Errors](#errors)).
 
 `enum` is the only rule checked on responses, so that generated clients can rely on the list (TypeScript unions, Dart enums). Any other rule, or a `default`, written in a response type panics at registration.
 

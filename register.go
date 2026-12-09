@@ -204,6 +204,9 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	}()
 	r.compileInput(in)
 	r.compileOutput(out)
+	if method == http.MethodHead && p.outEnc != nil {
+		panic(fmt.Errorf("rally: %s: a HEAD response has no body, but the output has json fields: keep header fields only", route))
+	}
 	status := http.StatusOK
 	if p.outEnc == nil && method != http.MethodHead {
 		status = http.StatusNoContent
@@ -278,6 +281,8 @@ func operationID(method, path string) string {
 
 var cookiesType = reflect.TypeFor[[]*http.Cookie]()
 
+var managedHeaders = []string{"Content-Type", "Content-Length", "Transfer-Encoding", "Connection", "Keep-Alive", "Proxy-Connection", "Te", "Trailer", "Upgrade"}
+
 func bodiless(status int) bool {
 	return status == http.StatusNoContent || status == http.StatusResetContent || status == http.StatusNotModified
 }
@@ -344,6 +349,9 @@ func (r *Route) compileOutput(t reflect.Type) {
 		}
 		checkTags(where, f.Tag, responseHeaderTags)
 		key := checkHeaderName(name, where)
+		if slices.Contains(managedHeaders, key) {
+			panic(fmt.Errorf("rally: response header %s of %s cannot be set by a handler: rally or net/http sets it", name, r.route))
+		}
 		switch {
 		case slices.ContainsFunc(p.headers, func(h headerWriter) bool { return h.key == key }) || key == "Set-Cookie" && p.setCookie != nil:
 			panic(fmt.Errorf("rally: response header %s of %s is declared twice", name, r.route))
