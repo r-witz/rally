@@ -166,7 +166,7 @@ A field of struct type cannot be shared this way: give it a type per direction t
 - **Every list in a request body needs `maxItems`, and every map `maxProperties`**: they bound the memory a request can take.
 - On a list, the scalar tags (such as `enum`, `pattern` or `minLength`) apply to its items.
 - `uuid.UUID` and `time.Time` are checked by their type and take no string tag.
-- Patterns are compiled at registration and matched in time proportional to the string. Not supported: lookaround, backreferences, named groups, Unicode properties other than a category or a script, repetition counts over 1000, and Go-only syntax such as `(?i)`.
+- Patterns are compiled at registration into a table, and matched in time proportional to the string. A pattern whose table needs more than 32,768 cells (states × character classes), such as `^(\w+ ?){300}$`, panics: lower its repetition counts, and check lengths with `maxLength`. Not supported: lookaround, backreferences, named groups, Unicode properties other than a category or a script (`\p{Script=Latin}` or `\p{sc=Latn}`; not `Script_Extensions`, `Unknown` or `Katakana_Or_Hiragana`), repetition counts over 1000, and Go-only syntax such as `(?i)`.
 - Anything else, such as rules across fields, belongs in the handler: return an error made by `rally.Error(422, "endBeforeStart")` (see [Errors](#errors)).
 
 ## Documentation tags
