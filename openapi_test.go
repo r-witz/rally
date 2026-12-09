@@ -59,7 +59,7 @@ func TestDescriptionsExamplesAndResponseEnums(t *testing.T) {
 	b := api.OpenAPI()
 	for _, want := range []string{
 		`{"name":"id","in":"path","description":"The pet ID.","required":true,"schema":{"type":"integer","format":"int64","examples":[7],`,
-		`{"name":"level","in":"query","schema":{"type":"string","default":"high","examples":["low"]}}`,
+		`{"name":"level","in":"query","schema":{"type":"string","default":"high","examples":["low"],"minLength":1}}`,
 		`"headers":{"ETag":{"description":"Version of the pet.","schema":{"type":"string","examples":["\"1\""]}}}`,
 		`"properties":{"kind":{"type":"string","description":"The species.","examples":["dog"],"enum":["dog","cat"],"maxLength":3},"tags":{"type":"array","examples":[["a","b"]],"items":{"type":"string","enum":["a","b"]},"maxItems":2}}`,
 		`"properties":{"kind":{"type":"string","description":"The species.","examples":["dog"],"enum":["dog","cat"]},"size":{"type":["integer","null"],"format":"int64","enum":[1,2,null],`,

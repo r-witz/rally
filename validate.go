@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -20,6 +21,7 @@ type bound struct {
 	text string
 	dec  decimal
 	f    float64
+	f32  float64
 }
 
 type rules struct {
@@ -70,7 +72,8 @@ func newBound(s string) (bound, bool) {
 		return bound{}, false
 	}
 	f, _ := strconv.ParseFloat(s, 64)
-	return bound{text: s, dec: d, f: f}, true
+	f32, _ := strconv.ParseFloat(s, 32)
+	return bound{text: s, dec: d, f: f, f32: f32}, true
 }
 
 func parseRules(where string, tag reflect.StructTag, t reflect.Type, allowed []string) (value, items *rules) {
@@ -129,6 +132,9 @@ func parseRules(where string, tag reflect.StructTag, t reflect.Type, allowed []s
 		panic(fmt.Errorf("rally: invalid multipleOf tag %q on %s: expected a number greater than 0", s.multipleOf.text, where))
 	}
 	s.minLength = intTag("minLength", isStr)
+	if k == kindText && s.minLength != nil && *s.minLength == 0 {
+		panic(fmt.Errorf("rally: minLength 0 has no effect on %s: an empty %s is always rejected", where, scalar))
+	}
 	s.maxLength = intTag("maxLength", isStr)
 	if p, ok := tag.Lookup("pattern"); ok {
 		if !isStr {
@@ -245,6 +251,15 @@ func checkSatisfiable(where string, scalar reflect.Type, s, a *rules) {
 		if c := lo.cmp(hi); c > 0 || c == 0 && (loOpen || hiOpen) {
 			fail()
 		}
+		for _, b := range []*bound{s.exclusiveMinimum, s.exclusiveMaximum} {
+			if b == nil || k != kindFloat {
+				continue
+			}
+			stored, _ := strconv.ParseFloat(b.text, scalar.Bits())
+			if short := strconv.FormatFloat(stored, 'g', -1, scalar.Bits()); decimalOf(short).cmp(b.dec) != 0 {
+				panic(fmt.Errorf("rally: the exclusive bound %s of %s is not a value its type can hold (%s): write it that way", b.text, where, short))
+			}
+		}
 		if k == kindInt && newIntSetter[int64](scalar, s).empty || k == kindUint && newIntSetter[uint64](scalar, s).empty {
 			fail()
 		}
@@ -254,9 +269,15 @@ func checkSatisfiable(where string, scalar reflect.Type, s, a *rules) {
 	}
 	for _, e := range s.enum.nums {
 		d := &decodeState{}
-		s.checkFloat(d, e.f, []byte(e.text))
+		s.checkFloat(d, e.f, e.f, 64, []byte(e.text))
 		if len(d.errs) > 0 || e.dec.cmp(tlo) < 0 || e.dec.cmp(thi) > 0 || k != kindFloat && !e.dec.integral() {
 			panic(fmt.Errorf("rally: the enum value %s of %s does not pass its other rules or its type", e.text, where))
+		}
+		if k == kindFloat {
+			stored, _ := strconv.ParseFloat(e.text, scalar.Bits())
+			if short := strconv.FormatFloat(stored, 'g', -1, scalar.Bits()); decimalOf(short).cmp(e.dec) != 0 {
+				panic(fmt.Errorf("rally: the enum value %s of %s is not how its type writes it (%s): write it that way", e.text, where, short))
+			}
 		}
 	}
 	others := &rules{minLength: s.minLength, maxLength: s.maxLength, compiled: s.compiled}
@@ -264,7 +285,13 @@ func checkSatisfiable(where string, scalar reflect.Type, s, a *rules) {
 	for _, v := range s.enum.strs {
 		others.checkString(d, v)
 		if k == kindText && readsText(scalar) {
-			newTextSetter(scalar, nil).set(d, []byte(v), reflect.New(scalar).Elem())
+			pv := reflect.New(scalar)
+			newTextSetter(scalar, nil).set(d, []byte(v), pv.Elem())
+			if m, ok := pv.Interface().(encoding.TextMarshaler); ok && len(d.errs) == 0 {
+				if out, err := m.MarshalText(); err == nil && string(out) != v {
+					panic(fmt.Errorf("rally: the enum value %q of %s is not how its type writes it (%q): write it that way", v, where, out))
+				}
+			}
 		}
 		if len(d.errs) > 0 {
 			panic(fmt.Errorf("rally: the enum value %v of %s does not pass its other rules or its type: %s", v, where, d.errs[0].Code))
@@ -453,30 +480,50 @@ func (s *intSetter[T]) set(d *decodeState, num []byte, isInt bool, v reflect.Val
 
 type floatSetter struct {
 	bits  int
+	exp   rawJSON
 	rules *rules
 }
 
+func newFloatSetter(t reflect.Type, r *rules) *floatSetter {
+	s := &floatSetter{bits: t.Bits(), exp: `"double"`, rules: numberRules(r)}
+	if s.bits == 32 {
+		s.exp = `"float"`
+	}
+	return s
+}
+
 func (s *floatSetter) set(d *decodeState, num []byte, v reflect.Value) bool {
-	f, err := strconv.ParseFloat(string(num), s.bits)
-	if err != nil {
+	stored, err := strconv.ParseFloat(string(num), s.bits)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
 		return false
 	}
-	v.SetFloat(f)
+	if err != nil || stored == 0 && decimalOf(string(num)).sign() != 0 {
+		d.addErr("format", s.exp)
+		return true
+	}
+	v.SetFloat(stored)
 	if s.rules != nil {
+		f := stored
 		if s.bits == 32 {
 			f, _ = strconv.ParseFloat(string(num), 64)
 		}
-		s.rules.checkFloat(d, f, num)
+		s.rules.checkFloat(d, f, stored, s.bits, num)
 	}
 	return true
 }
 
-func (r *rules) checkFloat(d *decodeState, f float64, num []byte) {
+func (r *rules) checkFloat(d *decodeState, f, stored float64, bits int, num []byte) {
 	compare := func(b bound) int {
 		if f != b.f {
 			return cmp.Compare(f, b.f)
 		}
 		return decimalOf(string(num)).cmp(b.dec)
+	}
+	exclusive := func(b bound) int {
+		if bits == 32 && stored == b.f32 || bits == 64 && stored == b.f {
+			return 0
+		}
+		return compare(b)
 	}
 	if r.minimum != nil && compare(*r.minimum) < 0 {
 		d.addErr("minimum", rawJSON(r.minimum.text))
@@ -484,10 +531,10 @@ func (r *rules) checkFloat(d *decodeState, f float64, num []byte) {
 	if r.maximum != nil && compare(*r.maximum) > 0 {
 		d.addErr("maximum", rawJSON(r.maximum.text))
 	}
-	if r.exclusiveMinimum != nil && compare(*r.exclusiveMinimum) <= 0 {
+	if r.exclusiveMinimum != nil && exclusive(*r.exclusiveMinimum) <= 0 {
 		d.addErr("exclusiveMinimum", rawJSON(r.exclusiveMinimum.text))
 	}
-	if r.exclusiveMaximum != nil && compare(*r.exclusiveMaximum) >= 0 {
+	if r.exclusiveMaximum != nil && exclusive(*r.exclusiveMaximum) >= 0 {
 		d.addErr("exclusiveMaximum", rawJSON(r.exclusiveMaximum.text))
 	}
 	if r.multipleOf != nil && !multipleOf(decimalOf(string(num)), r.multipleOf.dec) {
@@ -520,6 +567,10 @@ func newTextSetter(t reflect.Type, r *rules) *textSetter {
 }
 
 func (s *textSetter) set(d *decodeState, raw []byte, v reflect.Value) {
+	if len(raw) == 0 && !s.uuid {
+		d.addErr("minLength", "1")
+		return
+	}
 	if s.rules != nil {
 		s.rules.checkString(d, string(raw))
 	}

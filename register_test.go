@@ -499,17 +499,29 @@ func TestRegistrationPanics(t *testing.T) {
 		{"query list of pointers", "is a list of pointers", routeInput[struct {
 			L []*int `query:"l" default:""`
 		}]},
+		{"enum not written as its type writes it", "is not how its type writes it", routeBody[struct {
+			A netip.Addr `json:"a" enum:"2001:DB8::1"`
+		}]},
+		{"float32 enum it cannot hold", "is not how its type writes it", routeBody[struct {
+			F float32 `json:"f" enum:"16777217"`
+		}]},
 		{"pattern without a table", "cells", routeBody[struct {
 			S string `json:"s" pattern:"^(\\w+ ?){300}$"`
 		}]},
 		{"HEAD with a body", "a HEAD response has no body", func(api *API) {
 			api.Group().Route(http.MethodHead, "/x", handle[struct{}, sBody])
 		}},
+		{"minLength 0 on a text type", "minLength 0 has no effect on", routeBody[struct {
+			A netip.Addr `json:"a" minLength:"0"`
+		}]},
 		{"empty list default item", "list item \"\" of", routeInput[struct {
 			L []string `query:"l" default:"a,,b"`
 		}]},
 		{"trailing comma in json tag", "empty json option", routeBody[struct {
 			A int `json:"a,"`
+		}]},
+		{"exclusive bound a float64 cannot hold", "is not a value its type can hold", routeBody[struct {
+			F float64 `json:"f" exclusiveMaximum:"9007199254740993"`
 		}]},
 		{"path without a leading slash", "the path must start with /", func(api *API) {
 			api.Group().Route(http.MethodGet, "api.example.com/x", noop)
@@ -692,5 +704,30 @@ func TestOmitEmptyOnResponseKinds(t *testing.T) {
 	}{}, nil))
 	if w := do(api, http.MethodGet, "/o", ""); w.Body.String() != "{}" {
 		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestFloat32Bounds(t *testing.T) {
+	api := newAPI()
+	routeBody[struct {
+		F *float32    `json:"f,omitzero" exclusiveMaximum:"0.1"`
+		G *float32    `json:"g,omitzero" exclusiveMaximum:"16777216"`
+		E *float32    `json:"e,omitzero" enum:"1.5,16777216"`
+		D *float64    `json:"d,omitzero"`
+		P *prefixedID `json:"p,omitzero"`
+	}](api)
+	for body, want := range map[string]string{
+		`{"f":0.1000000001}`:  "body/f: exclusiveMaximum",
+		`{"f":0.09999999999}`: "body/f: exclusiveMaximum",
+		`{"f":0.09}`:          "",
+		`{"g":16777215}`:      "",
+		`{"e":16777216}`:      "",
+		`{"d":1e309}`:         "body/d: format",
+		`{"p":""}`:            "body/p: minLength",
+	} {
+		got := problems(do(api, http.MethodPost, "/x", body))
+		if want == "" && len(got) != 0 || want != "" && (len(got) != 1 || !strings.HasPrefix(got[0], want)) {
+			t.Errorf("%s: %q, want %q", body, got, want)
+		}
 	}
 }

@@ -196,12 +196,12 @@ Each of these is a panic that says how to fix it, for example:
 rally: main.NoteInput.Tags is a list in a request body without maxItems: bound it (wrap a list of lists or a map of lists in a struct)
 ```
 
-- **Tags.** Misspelled tags (`minLenght`, `qeury`), tags rally does not support, such as `format`, `nullable`, `readOnly`, `required`, `validate`, `binding` (Gin) or `db`, and tags placed where they have no effect.
-- **Rules.** Rules that no value can pass (`minimum:"10" maximum:"1"`, `minimum:"200"` on an `int8`, an enum value that breaks `maxLength`), and defaults or examples that break their rules.
-- **Bodies.** A list in a request body without `maxItems`, a map without `maxProperties`, a type used in both directions, body fields on a `GET` or `HEAD` route, parameter tags in a nested type.
-- **Fields.** Fields without a `json`, `path`, `query`, `header` or `cookie` tag; unexported fields with a parameter or header tag.
-- **Headers and cookies.** Invalid header and cookie names; the `Host` and `Cookie` headers (use `cookie:"name"`); a `Set-Cookie` header that is not a `[]*http.Cookie`.
-- **Types.** Unsupported types, such as interfaces, `[]byte`, arrays, maps with non-string keys, or a type with a custom `MarshalJSON`.
+- **Tags.** Malformed struct tags (`maxLength: "5"`, `json:"s",omitempty`), a tag written twice, misspelled tags (`minLenght`, `qeury`) and json options (`omitempy`), tags rally does not support, such as `format`, `nullable`, `readOnly`, `required`, `validate`, `binding` (Gin) or `db`, and tags placed where they have no effect.
+- **Rules.** Rules that no value can pass (`minimum:"10" maximum:"1"`, `minimum:"200"` on an `int8`, an enum value that breaks `maxLength`), defaults or examples that break their rules, enum values that are empty, padded with spaces or listed twice, list values that are empty or padded, an exclusive bound that a float type cannot hold exactly, `minLength:"0"` on a text type (an empty value is always rejected), and an enum value that its type would write differently (`2001:DB8::1` for a `netip.Addr`, `16777217` for a `float32`).
+- **Bodies.** A list in a request body without `maxItems`, a map without `maxProperties`, an optional field that cannot be nil, a property declared twice, a type used in both directions, body fields on a `GET` or `HEAD` route (input or output), `omitempty` where it never omits, parameter tags in a nested type.
+- **Fields.** Fields without a `json`, `path`, `query`, `header` or `cookie` tag; unexported fields with a tag; parameters without a name (`query:","`).
+- **Headers and cookies.** Invalid header and cookie names; the `Host`, `Transfer-Encoding`, `Trailer` and `Cookie` request headers (use `cookie:"name"`); response headers that rally or net/http set (`Content-Type`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Trailer`...); a `Set-Cookie` header that is not a `[]*http.Cookie`.
+- **Types.** Unsupported types, such as interfaces, `[]byte`, arrays, maps with non-string keys, `json.Number`, a type with a custom `MarshalJSON`, or a query list of pointers (`[]*int`).
 - **Configuration.** A `Config` without `Title` or `Version`, a negative `MaxBody`.
 - **Routes.** A path parameter without its field, a method outside that list (`get`, `PURGE`), a path ending with `/`, two paths that differ only by parameter names, two routes with the same operation ID, a status out of range, an error code that is not camelCase, an error not made by `rally.Error`, `Use` or `Errors` on a group that already has routes.
 

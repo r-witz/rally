@@ -99,6 +99,9 @@ func (r *registry) schema(t reflect.Type, hint string) *schema {
 		case uuidType:
 			return &schema{Type: "string", Format: "uuid"}
 		}
+		if k := kindOf(t); k == kindText && r.input {
+			return &schema{Type: "string", MinLength: new(1)}
+		}
 		return &schema{Type: "string"}
 	case kindBool:
 		return &schema{Type: "boolean"}
@@ -163,7 +166,10 @@ func applyRules(s *schema, r *rules) {
 	if r.maximum != nil && (s.Maximum == "" || r.maximum.dec.cmp(decimalOf(string(s.Maximum))) < 0) {
 		s.Maximum = json.Number(r.maximum.text)
 	}
-	s.MinLength, s.MaxLength, s.Pattern = r.minLength, r.maxLength, r.pattern
+	if r.minLength != nil {
+		s.MinLength = r.minLength
+	}
+	s.MaxLength, s.Pattern = r.maxLength, r.pattern
 	s.MinItems, s.MaxItems, s.UniqueItems = r.minItems, r.maxItems, r.unique != nil
 	s.MinProperties, s.MaxProperties = r.minProperties, r.maxProperties
 	if r.exclusiveMinimum != nil {

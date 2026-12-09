@@ -50,6 +50,7 @@ This file is the specification of rally: every behaviour visible to a client or 
 | 2.6 | `exclusiveMinimum` and `exclusiveMaximum` are numbers, compared exactly like `minimum` and `maximum`. | JSON Schema Validation §6.2.3, §6.2.5 | R | `TestJSONSchemaSuite`, `TestExclusiveBoundsAndMultipleOf` | ✅ |
 | 2.7 | `multipleOf` (greater than 0) holds when the division gives an integer, computed exactly: `0.0075` is a multiple of `0.0001`, `1e308` of `0.5`. | JSON Schema Validation §6.2.1 | R | `TestJSONSchemaSuite` (`multipleOf.json`), `TestMultipleOf`, `FuzzDecimal`, `BenchmarkHugeNumbers` | ✅ |
 | 2.8 | `uniqueItems` on a list of floats compares the float64 values: two distinct decimals that round to the same float64 (`0.1` and `0.10000000000000000001`) count as equal and the list is rejected. | JSON Schema Validation §6.4.3 (distinct numbers); the Go type cannot hold the difference | A | `TestRules` | ✅ |
+| 2.9 | A float that its Go type stores on an exclusive bound breaks that bound (`exclusiveMaximum:"1"` rejects `0.99999999999999999`); a non-zero number stored as 0 (`1e-400`, `1e-50` in a `float32`), or too large for the type, is a `format` error (`double`, `float`); an `enum` value or an exclusive bound that the float type cannot hold exactly panics at registration (`exclusiveMaximum:"9007199254740993"` on a `float64` would otherwise reject `9007199254740992`). | JSON Schema Validation §6.2.3, §6.2.5, §6.1.2; the Go type cannot hold the value | A | `TestJSONSchemaSuite` (`optional/bignum.json`), `TestExclusiveBoundsAndMultipleOf`, `TestDecodeScalars`, `TestRegistrationPanics` | ✅ |
 
 ## 3. Strings and formats
 
@@ -64,6 +65,7 @@ This file is the specification of rally: every behaviour visible to a client or 
 | 3.7 | More than 9 fractional digits are rejected. | RFC 3339 §5.6 (`1*DIGIT`); `time.Time` keeps 9 | A | `TestRFC3339`, `TestJSONSchemaSuite` | ✅ |
 | 3.8 | A space instead of `T` is rejected. | RFC 3339 §5.6 NOTE (an application choice) | S | `TestRFC3339` | ✅ |
 | 3.9 | `uuid.UUID` accepts the 8-4-4-4-12 hex form, in either case; writes it lower case; rejects braces, URNs and other forms. | RFC 9562 §4 (case-insensitive on input, lower case on output) | R | `TestProtocol` | ✅ |
+| 3.10 | An empty value of a text type (`netip.Addr`, `net.IP`...) is a `minLength` error, in bodies and parameters, and request schemas say `minLength: 1`: such types read `""` as their zero value. An `enum` value that the type would write differently panics at registration. | valid per JSON Schema (`type: string`); the Go type reads `""` as its zero value | A | `TestEmptyTextRejected`, `TestRegistrationPanics` | ✅ |
 
 ## 4. Query parameters
 
@@ -142,7 +144,7 @@ OpenAPI 3.2.1, Parameter Object and [Appendix E](https://spec.openapis.org/oas/v
 |---|---|---|---|---|---|
 | 10.1 | The document is OpenAPI 3.2.1. | OAS 3.2.1; see the note below | P | `TestDocumentServed` | ✅ |
 | 10.2 | The document validates against the official schema (`schema-base`, with the dialect, so that schemas are checked too). | OAS schema 3.2 `2026-11-12`, dialect `2026-02-26` | R | `TestJSONSchemaSuite`, `TestResponsesMatchDocument` | ✅ |
-| 10.3 | Every request body the server accepts validates against the documented schema, and every one it rejects does not, except the listed rows: class A (2.2 float overflow, 2.8, 3.5, 3.6, 3.7) and JSON text rules that schemas cannot express (1.4). Parameters are not compared. | the document says what is enforced | R | `TestJSONSchemaSuite`, `TestProtocol`, `TestRFC3339` | ✅ |
+| 10.3 | Every request body the server accepts validates against the documented schema, and every one it rejects does not, except the listed rows: class A (2.2 float overflow, 2.8, 2.9, 3.5, 3.6, 3.7, 3.10) and JSON text rules that schemas cannot express (1.4). Parameters are not compared. | the document says what is enforced | R | `TestJSONSchemaSuite`, `TestProtocol`, `TestRFC3339` | ✅ |
 | 10.4 | Each response sent validates against the documented response schema. | idem | R | `TestResponsesMatchDocument` | ✅ |
 | 10.5 | `description` documents a body field, a parameter or a response header; `example` gives one value, checked against the rules of its field at registration and written as JSON Schema `examples`. | JSON Schema Validation §9.1, §9.5; OAS 3.2.1 Parameter Object, Header Object | R | `TestDescriptionsExamplesAndResponseEnums`, `TestRegistrationPanics` | ✅ |
 
