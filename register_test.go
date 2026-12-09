@@ -428,6 +428,9 @@ func TestRegistrationPanics(t *testing.T) {
 		{"tag on an embedded struct", "the minimum tag has no effect on", routeInput[struct {
 			pagination `minimum:"5"`
 		}]},
+		{"pattern without a table", "cells", routeBody[struct {
+			S string `json:"s" pattern:"^(\\w+ ?){300}$"`
+		}]},
 		{"path without a leading slash", "the path must start with /", func(api *API) {
 			api.Group().Route(http.MethodGet, "api.example.com/x", noop)
 		}},
