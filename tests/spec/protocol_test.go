@@ -36,21 +36,21 @@ type protoOut struct {
 }
 
 type protoBody struct {
-	Age  int       `json:"age"`
-	Name string    `json:"name,omitempty" maxLength:"3" description:"A short name." example:"Bob"`
-	ID   uuid.UUID `json:"id,omitzero"`
-	F    float64   `json:"f,omitempty"`
-	G    float32   `json:"g,omitempty"`
-	List []int     `json:"list,omitempty" maxItems:"200"`
+	Age  int        `json:"age"`
+	Name *string    `json:"name,omitempty" maxLength:"3" description:"A short name." example:"Bob"`
+	ID   *uuid.UUID `json:"id,omitzero"`
+	F    *float64   `json:"f,omitempty"`
+	G    *float32   `json:"g,omitempty"`
+	List []int      `json:"list,omitempty" maxItems:"200"`
 }
 
 type protoBodyOut struct {
-	Age  int       `json:"age"`
-	Name string    `json:"name,omitempty"`
-	ID   uuid.UUID `json:"id,omitzero"`
-	F    float64   `json:"f,omitempty"`
-	G    float32   `json:"g,omitempty"`
-	List []int     `json:"list,omitempty"`
+	Age  int        `json:"age"`
+	Name *string    `json:"name,omitempty"`
+	ID   *uuid.UUID `json:"id,omitzero"`
+	F    *float64   `json:"f,omitempty"`
+	G    *float32   `json:"g,omitempty"`
+	List []int      `json:"list,omitempty"`
 }
 
 func protoAPI() *rally.API {

@@ -475,6 +475,12 @@ func TestRegistrationPanics(t *testing.T) {
 		{"two embedded fields with one name", "JSON property \"a\" is declared twice in", func(*API) {
 			fieldsOf(reflect.StructOf([]reflect.StructField{{Name: "ShadowA", Type: reflect.TypeFor[ShadowA](), Tag: "", Anonymous: true}, {Name: "ShadowB", Type: reflect.TypeFor[ShadowB](), Tag: "", Anonymous: true}}))
 		}},
+		{"optional int", "is optional (omitempty) but a int cannot say it is absent", routeBody[struct {
+			N int `json:"n,omitempty"`
+		}]},
+		{"optional struct value", "is optional (omitzero) but a", routeBody[struct {
+			S sBody `json:"s,omitzero"`
+		}]},
 		{"json.Number", "json.Number is not supported", routeBody[struct {
 			N json.Number `json:"n"`
 		}]},
@@ -599,8 +605,8 @@ func postPById(ctx context.Context, in struct {
 }
 
 type body struct {
-	Name string `json:"name"`
-	Note string `json:"note,omitempty"`
+	Name string  `json:"name"`
+	Note *string `json:"note,omitempty"`
 }
 
 type sBody struct {

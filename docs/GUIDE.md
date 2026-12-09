@@ -95,6 +95,9 @@ type UpdateNoteInput struct {
 
 - **A route with body fields requires a body**: an absent body gets a 400, and `null` or anything else than an object a 422.
 - **A field of the body is required** unless it has `omitempty`, `omitzero` or a `default`.
+- **An optional field without a `default` is a pointer, a list or a map**, so that an absent property leaves it nil. An `int` with `omitempty` panics: absent and `0` would look the same to the handler.
+- **Each property is declared once.** A name used twice, by an embedded struct included, panics.
+- **A route without body fields rejects a body** with a 400 (`bodyNotAllowed`), `{}` included.
 - **Every field has a tag** that says where it comes from: `json`, `path`, `query`, `header` or `cookie`. A field without one panics, nested types included. Unexported fields, `_` and fields tagged `json:"-"` are skipped, and take no other tag.
 - **`GET` and `HEAD` routes** have no body: a field tagged `json` panics.
 - **Parameter tags** only work at the top of the input, or in a struct it embeds. In a nested type, they panic.
