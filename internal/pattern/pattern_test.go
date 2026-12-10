@@ -126,7 +126,7 @@ func TestPatternsAgreeWithRegexp(t *testing.T) {
 	for range iterations(20000) {
 		source := randomPattern(r, 3)
 		p, err := compileEveryWay(source)
-		if err != nil && strings.Contains(err.Error(), "cells") {
+		if err != nil && strings.Contains(err.Error(), "too complex") {
 			continue
 		}
 		if err != nil {
@@ -183,7 +183,7 @@ func TestRepetitionsAgreeWithRegexp(t *testing.T) {
 			continue
 		}
 		p, err := compileEveryWay(source)
-		if err != nil && strings.Contains(err.Error(), "cells") {
+		if err != nil && strings.Contains(err.Error(), "too complex") {
 			continue
 		}
 		if err != nil {
@@ -212,7 +212,7 @@ func TestLongRepetitionsAgreeWithRegexp(t *testing.T) {
 			continue
 		}
 		p, err := compileEveryWay(source)
-		if err != nil && strings.Contains(err.Error(), "cells") {
+		if err != nil && strings.Contains(err.Error(), "too complex") {
 			continue
 		}
 		if err != nil {
@@ -294,7 +294,7 @@ func TestPatternsWithoutTables(t *testing.T) {
 	}
 	for _, source := range []string{`a[ab]{14}b`, `^.{1,255}@.{1,255}$`, `^(\w+ ?){300}$`, `.{1000}x.{1000}`, `^.*a.{0,500}b.{0,500}c`, `^(?:(?:ab|a)+ ?){200}$`,
 		`(?:^b|a)[ab]{14}b`, `a[ab]{14}(?:b|$)`, `a[ab]{7}\B[ab]{7}b`} {
-		if _, err := Compile(source); err == nil || !strings.Contains(err.Error(), "cells") {
+		if _, err := Compile(source); err == nil || !strings.Contains(err.Error(), "too complex") {
 			t.Errorf("pattern %q: error %v, want its table to be too large", source, err)
 		}
 		forward := newPattern(source, false)

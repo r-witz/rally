@@ -39,7 +39,7 @@ func (g *Group) Errors(errs ...error) *Group {
 	defer registration.Unlock()
 	g.core.checkNotServed("Errors")
 	if g.routes {
-		panic("rally: call Errors before adding routes")
+		panic("rally: Errors called on a group that already has routes")
 	}
 	g.errors = append(g.errors, declare("Errors", errs)...)
 	return g
@@ -172,17 +172,17 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	c.checkNotServed(route)
 	switch {
 	case !slices.Contains(methods, method):
-		panic(fmt.Errorf("rally: %s: unsupported method %q: use one of %s", route, method, strings.Join(methods, ", ")))
+		panic(fmt.Errorf("rally: %s: unsupported method %q", route, method))
 	case !strings.HasPrefix(path, "/"):
-		panic(fmt.Errorf("rally: %s: the path must start with /", route))
+		panic(fmt.Errorf("rally: %s: the path does not start with /", route))
 	case strings.HasSuffix(path, "/"):
-		panic(fmt.Errorf("rally: %s matches every path below it: end it with {$} to match only this path", route))
+		panic(fmt.Errorf("rally: %s ends with / and matches every path below it", route))
 	case in.Kind() != reflect.Struct || out.Kind() != reflect.Struct:
-		panic(fmt.Errorf("rally: %s: the handler's input and output must be structs", route))
+		panic(fmt.Errorf("rally: %s: the handler's input or output is not a struct", route))
 	}
 	id := operationID(method, path)
 	if prev, ok := c.operationIDs[id]; ok {
-		panic(fmt.Errorf("rally: %s: its operation ID %q, made from the method and the path, is already the one of %s: rename one of the paths", route, id, prev))
+		panic(fmt.Errorf("rally: %s: operation ID %q is already used by %s", route, id, prev))
 	}
 
 	docPath := strings.ReplaceAll(strings.ReplaceAll(path, "...}", "}"), "{$}", "")
@@ -191,7 +191,7 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 		template = strings.Replace(template, "{"+name+"}", "{}", 1)
 	}
 	if other, ok := c.templates[template]; ok && other != docPath {
-		panic(fmt.Errorf("rally: %s: OpenAPI cannot tell %s and %s apart, which differ only by parameter names: use the same names", route, docPath, other))
+		panic(fmt.Errorf("rally: %s: %s and %s differ only by parameter names", route, docPath, other))
 	}
 
 	p := &plan{maxBody: c.config.MaxBody}
@@ -216,7 +216,7 @@ func (c *core) register(g *Group, method, path string, in, out reflect.Type, new
 	r.compileInput(in)
 	r.compileOutput(out)
 	if method == http.MethodHead && p.outEnc != nil {
-		panic(fmt.Errorf("rally: %s: a HEAD response has no body, but the output has json fields: keep header fields only", route))
+		panic(fmt.Errorf("rally: %s: a HEAD response cannot have json fields", route))
 	}
 	status := http.StatusOK
 	if p.outEnc == nil && method != http.MethodHead {
@@ -271,7 +271,7 @@ func (r *Route) addErrors(ps []*problem) {
 
 func (r *Route) setStatus(code int) {
 	if code < 200 || code > 399 {
-		panic(fmt.Errorf("rally: %s: the success status must be between 200 and 399", r.route))
+		panic(fmt.Errorf("rally: %s: success status %d is not between 200 and 399", r.route, code))
 	}
 	if r.plan.outEnc != nil && bodiless(code) {
 		panic(fmt.Errorf("rally: %s: a %d response has no body, but the output has fields", r.route, code))
@@ -330,8 +330,7 @@ func (r *Route) compileInput(t reflect.Type) {
 		return
 	}
 	if r.method == http.MethodGet || r.method == http.MethodHead {
-		panic(fmt.Errorf("rally: %s: %s.%s is tagged json, so it is in the request body, which %s requests do not have: tag it path, query, header or cookie",
-			r.route, t, fields[0].goName, r.method))
+		panic(fmt.Errorf("rally: %s: %s.%s is a body field, but %s requests have no body", r.route, t, fields[0].goName, r.method))
 	}
 	reg.claimBody(t, r.route, "the body of "+r.route, false, false, true)
 	p.bodyDec = compileDecoder(t, nil, nil, false)
@@ -364,23 +363,23 @@ func (r *Route) compileOutput(t reflect.Type) {
 			panic(fmt.Errorf("rally: the %s tag has no effect on %s, which is in a response", inNames[in], where))
 		}
 		if !f.IsExported() {
-			panic(fmt.Errorf("rally: response header %s of %s is the unexported field %s, which rally cannot read: export it", name, r.route, f.Name))
+			panic(fmt.Errorf("rally: response header %s of %s is the unexported field %s", name, r.route, f.Name))
 		}
 		checkTags(where, f.Tag, responseHeaderTags)
 		key := checkHeaderName(name, where)
 		if slices.Contains(managedHeaders, key) {
-			panic(fmt.Errorf("rally: response header %s of %s cannot be set by a handler: rally or net/http sets it", name, r.route))
+			panic(fmt.Errorf("rally: response header %s of %s cannot be set by a handler", name, r.route))
 		}
 		switch {
 		case slices.ContainsFunc(p.headers, func(h headerWriter) bool { return h.key == key }) || key == "Set-Cookie" && p.setCookie != nil:
 			panic(fmt.Errorf("rally: response header %s of %s is declared twice", name, r.route))
 		case key == "Set-Cookie":
 			if f.Type != cookiesType {
-				panic(fmt.Errorf("rally: response header %s of %s must be a []*http.Cookie", name, r.route))
+				panic(fmt.Errorf("rally: response header %s of %s is not a []*http.Cookie", name, r.route))
 			}
 			p.setCookie = f.Index
 		case kindOf(f.Type) != kindString:
-			panic(fmt.Errorf("rally: response header %s of %s must be a string: format its value in the handler", name, r.route))
+			panic(fmt.Errorf("rally: response header %s of %s is not a string", name, r.route))
 		default:
 			p.headers = append(p.headers, headerWriter{key: key, index: f.Index})
 		}

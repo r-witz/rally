@@ -60,7 +60,7 @@ func newParamBinder(r *Route, f reflect.StructField, index []int) (paramBinder, 
 		panic(fmt.Errorf("rally: %s needs a name", where))
 	}
 	if !f.IsExported() {
-		panic(fmt.Errorf("rally: %s is the unexported field %s, which rally cannot set: export it", where, f.Name))
+		panic(fmt.Errorf("rally: %s is the unexported field %s", where, f.Name))
 	}
 	if in == inPath && !slices.Contains(pathParams(r.path), name) {
 		panic(fmt.Errorf("rally: %s is not in the path", where))
@@ -69,11 +69,11 @@ func newParamBinder(r *Route, f reflect.StructField, index []int) (paramBinder, 
 	b := paramBinder{in: in, name: name, index: index}
 	if in == inHeader {
 		b.key = checkHeaderName(name, where)
-		if field, ok := movedHeaders[b.key]; ok {
-			panic(fmt.Errorf("rally: %s: net/http moves %s out of the request headers into Request.%s, which rally does not read", where, b.key, field))
+		if _, ok := movedHeaders[b.key]; ok {
+			panic(fmt.Errorf("rally: %s: the %s header cannot be a parameter", where, b.key))
 		}
 		if b.key == "Cookie" {
-			panic(fmt.Errorf("rally: %s: read each cookie with a cookie parameter, cookie:\"name\"", where))
+			panic(fmt.Errorf("rally: %s: the Cookie header cannot be a parameter", where))
 		}
 	}
 	if in == inCookie && !isToken(name) {
@@ -87,7 +87,7 @@ func newParamBinder(r *Route, f reflect.StructField, index []int) (paramBinder, 
 			panic(fmt.Errorf("rally: %s: only query parameters can be lists", where))
 		}
 		if t.Elem().Kind() == reflect.Pointer {
-			panic(fmt.Errorf("rally: %s is a list of pointers, but a query string cannot say null: use []%s", where, t.Elem().Elem()))
+			panic(fmt.Errorf("rally: %s: a query parameter cannot be a list of pointers", where))
 		}
 		b.many = sliceParamSetter(rules, paramSetter(where, t.Elem(), items))
 	} else {

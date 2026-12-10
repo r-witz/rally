@@ -133,7 +133,7 @@ func parseRules(where string, tag reflect.StructTag, t reflect.Type, allowed []s
 	}
 	s.minLength = intTag("minLength", isStr)
 	if k == kindText && s.minLength != nil && *s.minLength == 0 {
-		panic(fmt.Errorf("rally: minLength 0 has no effect on %s: an empty %s is always rejected", where, scalar))
+		panic(fmt.Errorf("rally: minLength 0 has no effect on %s", where))
 	}
 	s.maxLength = intTag("maxLength", isStr)
 	if p, ok := tag.Lookup("pattern"); ok {
@@ -150,7 +150,7 @@ func parseRules(where string, tag reflect.StructTag, t reflect.Type, allowed []s
 	if e, ok := tag.Lookup("enum"); ok {
 		for v := range strings.SplitSeq(e, ",") {
 			if v == "" || strings.TrimSpace(v) != v {
-				panic(fmt.Errorf("rally: enum value %q of %s is empty or has spaces around it: write enum values as a,b,c", v, where))
+				panic(fmt.Errorf("rally: enum value %q of %s is empty or has spaces around it", v, where))
 			}
 			switch {
 			case isStr:
@@ -185,7 +185,7 @@ func parseRules(where string, tag reflect.StructTag, t reflect.Type, allowed []s
 			bad("uniqueItems")
 		}
 		if a.unique = uniqueChecker(scalar); a.unique == nil {
-			panic(fmt.Errorf("rally: uniqueItems is only supported on slices of strings, numbers and booleans (%s)", where))
+			panic(fmt.Errorf("rally: uniqueItems is not supported on %s", where))
 		}
 	}
 
@@ -257,7 +257,7 @@ func checkSatisfiable(where string, scalar reflect.Type, s, a *rules) {
 			}
 			stored, _ := strconv.ParseFloat(b.text, scalar.Bits())
 			if short := strconv.FormatFloat(stored, 'g', -1, scalar.Bits()); decimalOf(short).cmp(b.dec) != 0 {
-				panic(fmt.Errorf("rally: the exclusive bound %s of %s is not a value its type can hold (%s): write it that way", b.text, where, short))
+				panic(fmt.Errorf("rally: the exclusive bound %s of %s cannot be held exactly by its type", b.text, where))
 			}
 		}
 		if k == kindInt && newIntSetter[int64](scalar, s).empty || k == kindUint && newIntSetter[uint64](scalar, s).empty {
@@ -276,7 +276,7 @@ func checkSatisfiable(where string, scalar reflect.Type, s, a *rules) {
 		if k == kindFloat {
 			stored, _ := strconv.ParseFloat(e.text, scalar.Bits())
 			if short := strconv.FormatFloat(stored, 'g', -1, scalar.Bits()); decimalOf(short).cmp(e.dec) != 0 {
-				panic(fmt.Errorf("rally: the enum value %s of %s is not how its type writes it (%s): write it that way", e.text, where, short))
+				panic(fmt.Errorf("rally: the enum value %s of %s is not written as its type writes it", e.text, where))
 			}
 		}
 	}
@@ -289,7 +289,7 @@ func checkSatisfiable(where string, scalar reflect.Type, s, a *rules) {
 			newTextSetter(scalar, nil).set(d, []byte(v), pv.Elem())
 			if m, ok := pv.Interface().(encoding.TextMarshaler); ok && len(d.errs) == 0 {
 				if out, err := m.MarshalText(); err == nil && string(out) != v {
-					panic(fmt.Errorf("rally: the enum value %q of %s is not how its type writes it (%q): write it that way", v, where, out))
+					panic(fmt.Errorf("rally: the enum value %q of %s is not written as its type writes it", v, where))
 				}
 			}
 		}

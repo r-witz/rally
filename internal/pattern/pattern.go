@@ -181,7 +181,7 @@ func Compile(src string) (p *Pattern, err error) {
 			p.readBackward(src, maxBackwardTable)
 		}
 		if p.backward == nil {
-			panic(patternError(fmt.Sprintf("its table needs more than %d cells (states × character classes): lower the repetition counts, or check lengths with maxLength and counts with maxItems", maxPatternTable)))
+			panic(patternError("too complex"))
 		}
 	}
 	return p, nil
@@ -371,7 +371,7 @@ func (p *patternParser) term() fragment {
 
 func (p *patternParser) group() fragment {
 	if p.eat("?") && !p.eat(":") {
-		p.fail("(?: is the only supported group starting with (?")
+		p.fail("unsupported group")
 	}
 	group := p.disjunction()
 	if !p.eat(")") {
@@ -444,7 +444,7 @@ func (p *patternParser) count() int {
 	}
 	n, err := strconv.Atoi(p.src[start:p.pos])
 	if err != nil || n > maxPatternRepeat {
-		p.fail("a repetition count must be a number up to %d", maxPatternRepeat)
+		p.fail("repetition count over %d", maxPatternRepeat)
 	}
 	return n
 }
@@ -582,7 +582,7 @@ func (p *patternParser) property() []runeRange {
 
 func (p *Pattern) add(inst patternInst) int {
 	if len(p.insts) == maxPatternInsts {
-		panic(patternError(fmt.Sprintf("the pattern is too large: more than %d instructions (nested repetition counts multiply)", maxPatternInsts)))
+		panic(patternError("too complex"))
 	}
 	p.insts = append(p.insts, inst)
 	return len(p.insts) - 1

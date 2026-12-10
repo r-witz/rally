@@ -298,7 +298,7 @@ func TestFrozenAfterServing(t *testing.T) {
 	} {
 		func() {
 			defer func() {
-				if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "already served a request") {
+				if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "after the API has served a request") {
 					t.Errorf("%s after serving: %v", name, r)
 				}
 			}()

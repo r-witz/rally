@@ -69,9 +69,9 @@ var registration sync.Mutex
 func New(config Config) *API {
 	switch {
 	case config.Title == "" || config.Version == "":
-		panic("rally: Config needs a Title and a Version, which head the OpenAPI document")
+		panic("rally: Config needs a Title and a Version")
 	case config.MaxBody < 0:
-		panic("rally: Config.MaxBody must be positive, or zero for 1 MiB")
+		panic("rally: Config.MaxBody is negative")
 	case config.MaxBody == 0:
 		config.MaxBody = defaultMaxBody
 	}
@@ -146,7 +146,7 @@ func (c *core) handleTail(pattern string) (handled bool) {
 
 func (c *core) checkNotServed(what string) {
 	if c.served.Load() {
-		panic(fmt.Errorf("rally: %s: the API has already served a request: add routes and call Status, Errors, Doc and Deprecated before serving", what))
+		panic(fmt.Errorf("rally: %s after the API has served a request", what))
 	}
 }
 

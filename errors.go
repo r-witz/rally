@@ -65,13 +65,13 @@ func Error(status int, code errorCode) error {
 		panic("rally: Error needs a status between 400 and 599")
 	}
 	if !camelCase(string(code)) {
-		panic(fmt.Errorf("rally: Error code %q is not camelCase: use ASCII letters and digits, starting with a lower-case letter, such as \"noteNotFound\"", code))
+		panic(fmt.Errorf("rally: Error code %q is not camelCase", code))
 	}
 	if slices.Contains(rallyCodes, string(code)) {
-		panic(fmt.Errorf("rally: Error code %q is sent by rally itself: use a code of your own, such as \"noteNotFound\"", code))
+		panic(fmt.Errorf("rally: Error code %q is reserved by rally", code))
 	}
 	if http.StatusText(status) == "" {
-		panic(fmt.Errorf("rally: Error status %d has no standard reason phrase, which is the problem's title: use a registered status", status))
+		panic(fmt.Errorf("rally: Error status %d has no standard reason phrase", status))
 	}
 	return newProblem(status, string(code))
 }

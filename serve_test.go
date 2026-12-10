@@ -335,8 +335,8 @@ func TestSetCookieRules(t *testing.T) {
 		{&http.Cookie{Name: "__Secure-", Value: "b"}, "a __Secure- cookie needs Secure"},
 		{&http.Cookie{Name: "__Host-a", Value: "b", Secure: true, Path: "/", Domain: "example.com"}, "a __Host- cookie needs"},
 		{&http.Cookie{Name: "__Host-a", Value: "b", Secure: true}, "a __Host- cookie needs"},
-		{&http.Cookie{Name: "a", Value: "b", Raw: "a=b"}, "only set on parsed cookies"},
-		{&http.Cookie{Name: "a", Value: "b", Unparsed: []string{"x"}}, "only set on parsed cookies"},
+		{&http.Cookie{Name: "a", Value: "b", Raw: "a=b"}, "Raw, RawExpires or Unparsed is set"},
+		{&http.Cookie{Name: "a", Value: "b", Unparsed: []string{"x"}}, "Raw, RawExpires or Unparsed is set"},
 		{&http.Cookie{Name: "a", Value: "b", SameSite: http.SameSiteNoneMode, Secure: true}, ""},
 		{&http.Cookie{Name: "__Host-a", Value: "b", Secure: true, Path: "/"}, ""},
 	} {

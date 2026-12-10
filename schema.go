@@ -32,10 +32,10 @@ func newRegistry() *registry {
 func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embedded, root bool) {
 	for k := kindOf(t); k == kindPointer || k == kindSlice || k == kindMap; k = kindOf(t) {
 		if r.input && k == kindSlice && !bounded {
-			panic(fmt.Errorf("rally: %s is a list in a request body without maxItems: bound it (wrap a list of lists or a map of lists in a struct)", where))
+			panic(fmt.Errorf("rally: %s is a list in a request body without maxItems", where))
 		}
 		if r.input && k == kindMap && !bounded {
-			panic(fmt.Errorf("rally: %s is a map in a request body without maxProperties: bound it (wrap a list of maps or a map of maps in a struct)", where))
+			panic(fmt.Errorf("rally: %s is a map in a request body without maxProperties", where))
 		}
 		bounded = bounded && k == kindPointer
 		t = t.Elem()
@@ -44,7 +44,7 @@ func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embed
 		return
 	}
 	if fieldsOf(t); len(located[t]) > 0 && !root {
-		panic(fmt.Errorf("rally: %s is %s, whose parameter and header tags only work on a handler's input or output", where, t))
+		panic(fmt.Errorf("rally: %s: %s has parameter or header tags but is not a handler's input or output", where, t))
 	}
 	if t.Name() != "" {
 		use, ok := r.uses[t]
@@ -56,8 +56,7 @@ func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embed
 			if !r.input {
 				in, out = use.route, route
 			}
-			panic(fmt.Errorf("rally: %s is used in the request body of %s and in the response body of %s: "+
-				"requests and responses need their own types (fields can be shared through a struct embedded in both, except fields of struct type)", t, in, out))
+			panic(fmt.Errorf("rally: %s is used in the request body of %s and in the response body of %s", t, in, out))
 		}
 		if ok {
 			return
@@ -71,17 +70,17 @@ func (r *registry) claimBody(t reflect.Type, route, where string, bounded, embed
 			if f.omitZero {
 				opt = "omitzero"
 			}
-			panic(fmt.Errorf("rally: %s is optional (%s) but a %s cannot say it is absent: make it a *%s, or give it a default", where, opt, f.typ, f.typ))
+			panic(fmt.Errorf("rally: %s is optional (%s) but a %s cannot be absent", where, opt, f.typ))
 		}
 		if !r.input && f.omitEmpty && !f.omitZero && !omitsEmpty(f.typ) {
-			panic(fmt.Errorf("rally: %s: omitempty never omits a %s: use omitzero, or a pointer", where, f.typ))
+			panic(fmt.Errorf("rally: %s: omitempty never omits a %s", where, f.typ))
 		}
 		responseOnly := !r.input && len(f.index) == 1 && (t.Name() != "" || !embedded)
 		if responseOnly && f.def != nil {
-			panic(fmt.Errorf("rally: the default of %s.%s has no effect: %s is only used in responses", t, f.goName, t))
+			panic(fmt.Errorf("rally: the default of %s.%s has no effect in a response", t, f.goName))
 		}
 		if responseOnly && (withoutEnum(f.rules) != nil || withoutEnum(f.items) != nil) {
-			panic(fmt.Errorf("rally: the validation tags of %s.%s have no effect: %s is only used in responses, where only enum is checked", t, f.goName, t))
+			panic(fmt.Errorf("rally: the validation tags of %s.%s have no effect in a response", t, f.goName))
 		}
 		r.claimBody(f.typ, route, where, sizeBounded(f.rules), embedded || len(f.index) > 1, false)
 	}
@@ -198,11 +197,10 @@ func (r *registry) structRef(t reflect.Type, hint string) *schema {
 		name = pascal(hint)
 	}
 	if !validSchemaName(name) {
-		panic(fmt.Errorf("rally: schema name %q of %s is not valid in OpenAPI, which allows ASCII letters, digits, \".\", \"_\" and \"-\": "+
-			"rename the type, or give the anonymous body a named type", name, t))
+		panic(fmt.Errorf("rally: schema name %q of %s is not valid in OpenAPI", name, t))
 	}
 	if other, ok := r.types[name]; ok && other != t {
-		panic(fmt.Errorf("rally: schema name %q is used by both %s and %s, rename one of them", name, other, t))
+		panic(fmt.Errorf("rally: schema name %q is used by both %s and %s", name, other, t))
 	}
 	if _, ok := r.types[name]; !ok {
 		r.added = append(r.added, name)

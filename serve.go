@@ -44,7 +44,7 @@ func (h *operationHandler[I, O]) ServeHTTP(w http.ResponseWriter, r *http.Reques
 
 func (p *plan) writeHandlerError(w http.ResponseWriter, r *http.Request, err error) {
 	if pr := asProblem(err); pr != nil && !slices.Contains(p.codes[pr.Status], pr.Code) {
-		err = fmt.Errorf("undeclared error, list it in the route's Errors: %v", err)
+		err = fmt.Errorf("undeclared error: %v", err)
 	}
 	writeError(w, r, err)
 }
@@ -375,7 +375,7 @@ func checkCookie(c *http.Cookie) error {
 	case hasPrefixFold(c.Name, "__Host-") && (!c.Secure || c.Domain != "" || c.Path != "/"):
 		why = "a __Host- cookie needs Secure, Path=/ and no Domain"
 	case c.Raw != "" || c.RawExpires != "" || len(c.Unparsed) > 0:
-		why = "Raw, RawExpires and Unparsed are only set on parsed cookies, and String ignores them"
+		why = "Raw, RawExpires or Unparsed is set"
 	default:
 		return nil
 	}
@@ -397,7 +397,7 @@ func (p *plan) writeCookies(w http.ResponseWriter, r *http.Request, out reflect.
 		case c.Valid() != nil:
 			err = fmt.Errorf("invalid cookie %q in Set-Cookie: %w", c.Name, c.Valid())
 		case strings.ContainsAny(c.Value, " ,"):
-			err = fmt.Errorf("invalid cookie %q in Set-Cookie: a space or a comma in the value is not a cookie-octet (RFC 6265 §4.1.1)", c.Name)
+			err = fmt.Errorf("invalid cookie %q in Set-Cookie: the value has a space or a comma", c.Name)
 		default:
 			err = checkCookie(c)
 		}
