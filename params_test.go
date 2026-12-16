@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"reflect"
 	"slices"
@@ -349,4 +351,163 @@ func getMe2(ctx context.Context, in struct {
 	N       *int   `cookie:"n"`
 }) (cookieEcho, error) {
 	return cookieEcho{in.Session, in.Theme, in.N}, nil
+}
+
+func TestParamsMustBeUTF8(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/u/{name}", handle[struct {
+		Name  string `path:"name" pattern:"^.$" maxLength:"1"`
+		Trace string `header:"X-Trace" default:""`
+	}, struct{}])
+	for _, c := range []struct {
+		target string
+		header []string
+		want   string
+	}{
+		{"/u/%FF", nil, "path.name: syntax"},
+		{"/u/a", []string{"X-Trace", "\xff"}, "header.X-Trace: syntax"},
+		{"/u/a", []string{"X-Trace", "a\xff"}, "header.X-Trace: syntax"},
+	} {
+		if got := problems(do(api, http.MethodGet, c.target, "", c.header...)); !slices.Equal(got, []string{c.want}) {
+			t.Errorf("%s %v: %q, want %q", c.target, c.header, got, c.want)
+		}
+	}
+	if got := problems(do(api, http.MethodGet, "/u/%FF", "", "X-Trace", "\xff")); len(got) != 2 {
+		t.Errorf("both invalid: %q", got)
+	}
+	if w := do(api, http.MethodGet, "/u/%EF%BF%BD", "", "X-Trace", "�"); w.Code != http.StatusNoContent {
+		t.Errorf("U+FFFD: %d %s", w.Code, w.Body)
+	}
+	if w := do(api, http.MethodGet, "/u/%C3%A9", "", "X-Trace", "café"); w.Code != http.StatusNoContent {
+		t.Errorf("valid UTF-8: %d %s", w.Code, w.Body)
+	}
+}
+
+func hasCode(got []string, code string) bool {
+	return slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, code) })
+}
+
+func TestMalformedQueryValueIsNotMissing(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/q", handle[struct {
+		A string `query:"a"`
+		B string `query:"b" default:"x"`
+		C int    `query:"c" default:"1"`
+	}, struct{}])
+	got := problems(do(api, http.MethodGet, "/q?a=%FF&b=%zz&c=%zz", ""))
+	if want := []string{"query.a: syntax", "query.b: syntax", "query.c: syntax"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+func TestEmptyTextRejected(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodPost, "/t", handle[struct {
+		Q netip.Addr `query:"q"`
+		A netip.Addr `json:"a"`
+	}, struct{}])
+	got := problems(do(api, http.MethodPost, "/t?q=", `{"a":"::1"}`))
+	if want := []string{"query.q: minLength 1"}; !slices.Equal(got, want) {
+		t.Errorf("query: %q, want %q", got, want)
+	}
+	got = problems(do(api, http.MethodPost, "/t?q=::1", `{"a":""}`))
+	if want := []string{"body/a: minLength 1"}; !slices.Equal(got, want) {
+		t.Errorf("body: %q, want %q", got, want)
+	}
+}
+
+func problemCode(t *testing.T, w *httptest.ResponseRecorder) string {
+	t.Helper()
+	var p struct {
+		Code   string            `json:"code"`
+		Errors []json.RawMessage `json:"errors"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &p)
+	return fmt.Sprintf("%d %s %d", w.Code, p.Code, len(p.Errors))
+}
+
+func TestCookieNameWithSpace(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/c", handle[struct {
+		Theme string `cookie:"theme" default:"light"`
+	}, struct{}])
+	if got := problems(do(api, http.MethodGet, "/c", "", "Cookie", "theme =dark")); !slices.Equal(got, []string{"cookie.theme: syntax"}) {
+		t.Errorf("%q", got)
+	}
+}
+
+func FuzzCookies(f *testing.F) {
+	for _, s := range []string{"a=1; b=2", "a=\"x\"", "a=1;a=2", " a = 1", "a=", "b=1;  a=x y"} {
+		f.Add(s, "a")
+	}
+	f.Fuzz(func(t *testing.T, header, name string) {
+		cookies, err := http.ParseCookie(header)
+		if err != nil || !isToken(name) {
+			return
+		}
+		var want []string
+		for _, c := range cookies {
+			if c.Name == name {
+				want = append(want, c.Value)
+			}
+		}
+		v, n, malformed := findCookie(header, name)
+		if malformed || n != len(want) {
+			t.Fatalf("findCookie(%q, %q) = %q, %d, %v; ParseCookie finds %q", header, name, v, n, malformed, want)
+		}
+		if n == 1 {
+			if validCookieValue(v) && strings.Trim(v, "\"") != want[0] || !validCookieValue(v) && !strings.ContainsAny(want[0], " ,") {
+				t.Errorf("findCookie(%q, %q) = %q; ParseCookie %q", header, name, v, want[0])
+			}
+		}
+	})
+}
+
+func TestMalformedCookieKeepsChecking(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/c", handle[struct {
+		Theme string `cookie:"theme"`
+		N     int    `query:"n"`
+	}, struct{}])
+	got := problems(do(api, http.MethodGet, "/c?n=x", "", "Cookie", "theme =dark"))
+	if len(got) != 2 {
+		t.Errorf("%q, want a cookie and a query error", got)
+	}
+}
+
+func TestIsTokenChar(t *testing.T) {
+	const tchar = "!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	for c := range 256 {
+		if want := strings.IndexByte(tchar, byte(c)) >= 0; isTokenChar(byte(c)) != want {
+			t.Errorf("isTokenChar(%q) = %v", byte(c), !want)
+		}
+	}
+}
+
+func TestPathParamsDocumentedNonEmpty(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/p/{s}/{n}/{a}", handle[struct {
+		S string     `path:"s"`
+		N int        `path:"n"`
+		A netip.Addr `path:"a"`
+		Q string     `query:"q" default:""`
+	}, struct{}])
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Parameters []struct {
+				Name   string
+				Schema struct{ MinLength *int }
+			}
+		}
+	}
+	if err := json.Unmarshal(api.OpenAPI(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, p := range doc.Paths["/p/{s}/{n}/{a}"]["get"].Parameters {
+		got[p.Name] = p.Schema.MinLength != nil && *p.Schema.MinLength == 1
+	}
+	if want := map[string]bool{"s": true, "n": false, "a": true, "q": false}; !maps.Equal(got, want) {
+		t.Errorf("minLength 1 on %v, want %v", got, want)
+	}
 }

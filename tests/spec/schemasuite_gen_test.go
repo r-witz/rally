@@ -428,6 +428,8 @@ func (g *generator) object(s map[string]any, name string) (string, string) {
 		opt := ",omitempty"
 		if slices.Contains(required, k) {
 			opt = ""
+		} else if !strings.HasPrefix(ft, "*") && !strings.HasPrefix(ft, "[]") && !strings.HasPrefix(ft, "map[") {
+			ft = "*" + ft
 		}
 		fields = append(fields, fmt.Sprintf("F%d %s `json:%q%s`", i, ft, k+opt, tags))
 	}

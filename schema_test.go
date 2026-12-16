@@ -99,7 +99,7 @@ func TestOneDirectionPerType(t *testing.T) {
 	}{
 		"same body": {func(api *API) {
 			api.Group().Route(http.MethodPut, "/users", handle[user, user])
-		}, "rally.user is used in the request body of PUT /users and in the response body of PUT /users: requests and responses need their own types"},
+		}, "rally.user is used in the request body of PUT /users and in the response body of PUT /users"},
 		"nested type": {func(api *API) {
 			request(api, "/signup")
 			response(api, "/list")
@@ -124,7 +124,7 @@ func TestOneDirectionPerType(t *testing.T) {
 		}, "rally.address is used in the request body of POST /signup and in the response body of POST /list"},
 		"default in a response": {func(api *API) {
 			api.Group().Route(http.MethodGet, "/x", handle[struct{}, withDefault])
-		}, "the default of rally.withDefault.Lang has no effect: rally.withDefault is only used in responses"},
+		}, "the default of rally.withDefault.Lang has no effect in a response"},
 	} {
 		if got := panicOf(c.register); !strings.Contains(got, c.want) {
 			t.Errorf("%s: got %q, want %q", name, got, c.want)

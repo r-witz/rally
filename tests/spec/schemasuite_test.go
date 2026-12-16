@@ -27,6 +27,7 @@ type schemaCase struct {
 
 // deviations are the suite tests rally fails on purpose, each by a row of
 // class A of docs/PROFILE.md: valid values that the Go type cannot hold.
+// A key without a test name is a schema whose registration panics.
 // The value is the row; "doc" marks those where the document cannot say
 // it either, so that it disagrees with the behaviour too.
 var deviations = map[string]struct {
@@ -35,6 +36,9 @@ var deviations = map[string]struct {
 }{
 	"optional/bignum.json / integer / a bignum is an integer":                                                           {"2.2", false},
 	"optional/bignum.json / integer / a negative bignum is an integer":                                                  {"2.2", false},
+	"optional/bignum.json / float comparison with high precision":                                                       {"2.9", false},
+	"optional/bignum.json / float comparison with high precision on negative numbers":                                   {"2.9", false},
+	"optional/bignum.json / enum comparison with high precision":                                                        {"2.9", false},
 	"format-date-time.json / validation of date-time strings / a second fraction of fifteen nines is valid":             {"3.7", true},
 	"format-date-time.json / validation of date-time strings / a valid date-time with a leap second, UTC":               {"3.5", true},
 	"format-date-time.json / validation of date-time strings / a valid date-time with a leap second, with minus offset": {"3.5", true},
@@ -60,8 +64,11 @@ func TestJSONSchemaSuite(t *testing.T) {
 		api := rally.New(rally.Config{Title: "T", Version: "1"})
 		path := fmt.Sprintf("/c/%d", i)
 		if msg := registers(func() { c.register(api, path) }); msg != "" {
-			for range c.tests {
-				run++
+			run += len(c.tests)
+			if _, ok := deviations[c.file+" / "+c.desc]; ok {
+				used[c.file+" / "+c.desc] = true
+				deviated += len(c.tests)
+				continue
 			}
 			t.Errorf("%s / %s: registration panicked: %s", c.file, c.desc, msg)
 			continue

@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"math/rand/v2"
+	"net/http"
 	"reflect"
 	"runtime"
 	"slices"
@@ -377,7 +378,10 @@ func TestDecodeScalars(t *testing.T) {
 		`{"i8":0,"u8":0,"i64":0,"u64":1.8446744073709551616e19,"f32":0,"f64":0}`: "body/u64: maximum 18446744073709551615",
 		`{"i8":0,"u8":0,"i64":-9.223372036854775809e18,"u64":0,"f32":0,"f64":0}`: "body/i64: minimum -9223372036854775808",
 		`{"i8":"1","u8":0,"i64":0,"u64":0,"f32":0,"f64":0}`:                      "body/i8: type integer",
-		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":1e39,"f64":0}`:                     "body/f32: type number",
+		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":1e39,"f64":0}`:                     "body/f32: format float",
+		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":1e-50,"f64":0}`:                    "body/f32: format float",
+		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0,"f64":-1e-400}`:                  "body/f64: format double",
+		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0,"f64":1e309}`:                    "body/f64: format double",
 		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0,"f64":null}`:                     "body/f64: type number",
 		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0}`:                                "body/f64: required",
 		`{"i8":0,"u8":0,"i64":0,"u64":0,"f32":0,"f64":0,"F64":1}`:                "body/F64: additionalProperties",
@@ -528,8 +532,8 @@ func TestDecodeMaxErrors(t *testing.T) {
 
 	in = `{"` + strings.Repeat("k", 4096) + `":[` + strings.TrimSuffix(strings.Repeat(`"x",`, 50), ",") + `]}`
 	_, errs, err = ourDecode[map[string][]int](t, in)
-	if err != nil || len(errs) != 4 {
-		t.Errorf("got %d errors (%v), want 4: their pointers pass %d bytes", len(errs), err, maxPointerBytes)
+	if err != nil || len(errs) != 3 {
+		t.Errorf("got %d errors (%v), want 3: a fourth pointer would pass %d bytes", len(errs), err, maxPointerBytes)
 	}
 }
 
@@ -879,3 +883,64 @@ type Embedded struct {
 }
 
 const complexReq = `{"string": "Benchmark", "int": 100, "float": 0.1, "bool": true, "time": "2023-01-01T00:00:00Z", "slice": ["a"], "sub": {"id": 1, "name": "SubItem"}, "sub_slice": [{"id": 1, "name": "Item"}], "map": {"k": {"id": 1, "name": "val"}}}`
+
+func TestNoncharactersRejected(t *testing.T) {
+	api := newAPI()
+	api.Group().Route(http.MethodPost, "/n", handle[struct {
+		Q string `query:"q" default:""`
+		S string `json:"s"`
+	}, struct{}])
+	for _, c := range []struct{ target, body, want string }{
+		{"/n", `{"s":"￾"}`, "400 malformedJson 1"},
+		{"/n", `{"s":"﷐"}`, "400 malformedJson 1"},
+		{"/n", `{"s":"🿿"}`, "400 malformedJson 1"},
+		{"/n", "{\"s\":\"\xef\xbf\xbe\"}", "400 malformedJson 1"},
+		{"/n", "{\"s\":\"\xf0\x9f\xbf\xbf\"}", "400 malformedJson 1"},
+		{"/n?q=%EF%B7%90", `{"s":"ok"}`, "400 validationFailed 1"},
+	} {
+		if got := problemCode(t, do(api, http.MethodPost, c.target, c.body)); got != c.want {
+			t.Errorf("%s %q: %s, want %s", c.target, c.body, got, c.want)
+		}
+	}
+	if w := do(api, http.MethodPost, "/n", "{\"s\":\"\xef\xbf\xbd\"}"); w.Code != http.StatusNoContent {
+		t.Errorf("U+FFFD: %d", w.Code)
+	}
+}
+
+func TestUnicodeBoundaries(t *testing.T) {
+	type s struct {
+		S string `json:"s"`
+	}
+	for body, ok := range map[string]bool{
+		`{"s":"\uFDCF"}`:           true,
+		`{"s":"\uFDD0"}`:           false,
+		`{"s":"\uFDEF"}`:           false,
+		`{"s":"\uFDF0"}`:           true,
+		`{"s":"\uFFFD"}`:           true,
+		`{"s":"\uD83D\uDC00"}`:     true,
+		`{"s":"\uD800\uDFFF"}`:     true,
+		`{"s":"\uD83D\uDBFF"}`:     false,
+		`{"s":"\uD83D\uE000"}`:     false,
+		"{\"s\":\"\xef\xb7\xaf\"}": false,
+		"{\"s\":\"\xef\xb7\xb0\"}": true,
+	} {
+		if _, _, err := ourDecode[s](t, body); (err == nil) != ok {
+			t.Errorf("%q: %v", body, err)
+		}
+	}
+	if _, _, err := ourDecode[s](t, "{\"s\":\"ab\xef\xbf\xbe\"}"); err == nil || !strings.HasSuffix(err.Error(), "at offset 8") {
+		t.Errorf("noncharacter: %v", err)
+	}
+}
+
+func TestCheckSyntaxAfterTheCap(t *testing.T) {
+	type s struct {
+		Items []int `json:"items" maximum:"0"`
+	}
+	in := `{"items":[` + strings.TrimSuffix(strings.Repeat("1,", 200), ",") + "]}"
+	for tail, ok := range map[string]bool{"": true, " \n": true, "x": false, "]": false} {
+		if _, _, err := ourDecode[s](t, in+tail); (err == nil) != ok {
+			t.Errorf("%q after the cap: %v", tail, err)
+		}
+	}
+}

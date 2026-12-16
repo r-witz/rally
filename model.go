@@ -3,6 +3,7 @@ package rally
 import (
 	"encoding"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -16,6 +17,7 @@ var (
 	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
 	jsonMarshalerType   = reflect.TypeFor[json.Marshaler]()
 	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
+	jsonNumberType      = reflect.TypeFor[json.Number]()
 )
 
 type kind uint8
@@ -34,16 +36,18 @@ const (
 )
 
 func kindOf(t reflect.Type) kind {
+	if t == jsonNumberType {
+		panic(errors.New("rally: json.Number is not supported"))
+	}
 	pt := reflect.PointerTo(t)
 	if t != timeType && (pt.Implements(jsonMarshalerType) || pt.Implements(jsonUnmarshalerType)) {
-		panic(fmt.Errorf("rally: %s has custom JSON methods (MarshalJSON, UnmarshalJSON), which are not supported: "+
-			"implement encoding.TextMarshaler and encoding.TextUnmarshaler to read and write it as a string", t))
+		panic(fmt.Errorf("rally: %s has MarshalJSON or UnmarshalJSON, which are not supported", t))
 	}
 	if isText(t) {
 		if t.Kind() == reflect.Struct && t.NumField() > 1 {
 			for i := range t.NumField() {
 				if f := t.Field(i); f.Anonymous && isText(deref(f.Type)) {
-					panic(fmt.Errorf("rally: %s embeds %s, whose text methods make all of %s read and written as a string, so its other fields are ignored: give the embedded field a name", t, f.Type, t))
+					panic(fmt.Errorf("rally: %s embeds the text type %s, which hides its other fields", t, f.Type))
 				}
 			}
 		}
@@ -68,7 +72,7 @@ func kindOf(t reflect.Type) kind {
 	case reflect.Slice:
 		checkNotRecursive(t)
 		if kindOf(t.Elem()) == kindUint && t.Elem().Kind() == reflect.Uint8 {
-			panic(fmt.Errorf("rally: %s is not supported (encoding/json writes it in base64): use a string", t))
+			panic(fmt.Errorf("rally: %s is not supported", t))
 		}
 		return kindSlice
 	case reflect.Map:
@@ -76,16 +80,16 @@ func kindOf(t reflect.Type) kind {
 			panic(fmt.Errorf("rally: map keys must be strings, got %s", t))
 		}
 		if isText(t.Key()) {
-			panic(fmt.Errorf("rally: map keys must be plain strings: the text methods of %s would not be used in %s", t.Key(), t))
+			panic(fmt.Errorf("rally: %s: map keys with text methods are not supported", t))
 		}
 		checkNotRecursive(t)
 		return kindMap
 	case reflect.Struct:
 		return kindStruct
 	case reflect.Interface:
-		panic(fmt.Errorf("rally: interface types such as %s are not supported: the schema of the value would be unknown", t))
+		panic(fmt.Errorf("rally: interface type %s is not supported", t))
 	case reflect.Array:
-		panic(fmt.Errorf("rally: arrays such as %s are not supported: use a slice", t))
+		panic(fmt.Errorf("rally: array type %s is not supported", t))
 	}
 	panic(fmt.Errorf("rally: %s is not supported", t))
 }
@@ -99,7 +103,7 @@ func checkNotRecursive(t reflect.Type) {
 	var seen []reflect.Type
 	for e := t; (e.Kind() == reflect.Pointer || e.Kind() == reflect.Slice || e.Kind() == reflect.Map) && (e == t || !isText(e)); e = e.Elem() {
 		if slices.Contains(seen, e) {
-			panic(fmt.Errorf("rally: %s is recursive without a struct in the cycle, which is not supported: wrap it in a struct", t))
+			panic(fmt.Errorf("rally: %s is recursive without a struct in the cycle", t))
 		}
 		seen = append(seen, e)
 	}
@@ -146,33 +150,33 @@ func fieldsOf(root reflect.Type) []*field {
 	if fs, ok := fieldsCache[root]; ok {
 		return fs
 	}
-	type candidate struct {
-		f     *field
-		depth int
-	}
-	byName := map[string]candidate{}
-	var order []string
-	var walk func(t reflect.Type, base []int)
-	walk = func(t reflect.Type, base []int) {
+	var fs []*field
+	var params []reflect.StructField
+	paths := map[string]string{}
+	var walk func(t reflect.Type, base []int, prefix string)
+	walk = func(t reflect.Type, base []int, prefix string) {
 		for i := range t.NumField() {
 			sf := t.Field(i)
 			where := t.String() + "." + sf.Name
 			tag := sf.Tag.Get("json")
-			name, opts, _ := strings.Cut(tag, ",")
+			name, opts, comma := strings.Cut(tag, ",")
 			if sf.Anonymous && name == "" {
 				checkTags(where, sf.Tag, ignoredTags)
 				if sf.Type.Kind() == reflect.Pointer && sf.Type.Elem().Kind() == reflect.Struct {
-					panic(fmt.Errorf("rally: embedded pointer %s in %s is not supported, embed the struct by value", sf.Type, t))
+					panic(fmt.Errorf("rally: embedded pointer %s in %s is not supported", sf.Type, t))
 				}
 				if sf.Type.Kind() == reflect.Struct {
-					walk(sf.Type, append(slices.Clip(base), i))
+					walk(sf.Type, append(slices.Clip(base), i), prefix+sf.Name+".")
 					continue
 				}
 			}
 			if in, _ := paramLocation(sf); in != 0 && sf.Name != "_" {
 				sf.Index = append(slices.Clip(base), i)
-				located[root] = append(located[root], sf)
+				params = append(params, sf)
 				continue
+			}
+			if !sf.IsExported() && sf.Name != "_" && tag != "" && tag != "-" {
+				panic(fmt.Errorf("rally: %s is unexported but has a json tag", where))
 			}
 			if sf.Name == "_" || tag == "-" || !sf.IsExported() {
 				checkTags(where, sf.Tag, ignoredTags)
@@ -180,28 +184,22 @@ func fieldsOf(root reflect.Type) []*field {
 			}
 			if name == "" {
 				checkTags(where, sf.Tag, knownTags)
-				panic(fmt.Errorf("rally: %s needs a tag that says where it goes: json:\"name\" for a JSON property; path, query, header or cookie for a parameter of a handler's input; header for a header of its output", where))
+				panic(fmt.Errorf("rally: %s has no json, path, query, header or cookie tag", where))
+			}
+			if prev, ok := paths[name]; ok {
+				panic(fmt.Errorf("rally: JSON property %q is declared twice in %s (%s and %s)", name, root, prev, prefix+sf.Name))
+			}
+			paths[name] = prefix + sf.Name
+			if comma && opts == "" && name != "-" {
+				panic(fmt.Errorf("rally: empty json option on %s", where))
 			}
 			f := newField(where, sf, name, opts)
 			f.index = append(slices.Clip(base), i)
-			depth := len(base)
-			switch prev, ok := byName[name]; {
-			case !ok:
-				byName[name] = candidate{f, depth}
-				order = append(order, name)
-			case depth < prev.depth:
-				byName[name] = candidate{f, depth}
-			case depth == prev.depth:
-				panic(fmt.Errorf("rally: duplicate JSON property %q in %s", name, t))
-			}
+			fs = append(fs, f)
 		}
 	}
-	walk(root, nil)
-	fs := make([]*field, len(order))
-	for i, name := range order {
-		fs[i] = byName[name].f
-	}
-	fieldsCache[root] = fs
+	walk(root, nil, "")
+	fieldsCache[root], located[root] = fs, params
 	return fs
 }
 
@@ -209,12 +207,19 @@ func newField(where string, sf reflect.StructField, name, jsonOpts string) *fiel
 	f := &field{name: name, goName: sf.Name, typ: sf.Type}
 	for opt := range strings.SplitSeq(jsonOpts, ",") {
 		switch opt {
+		case "":
+			if jsonOpts == "" {
+				continue
+			}
+			panic(fmt.Errorf("rally: empty json option on %s", where))
 		case "omitempty":
 			f.omitEmpty = true
 		case "omitzero":
 			f.omitZero = true
 		case "string":
 			panic(fmt.Errorf("rally: the json \",string\" option is not supported (%s)", where))
+		default:
+			panic(fmt.Errorf("rally: unknown json option %q on %s", opt, where))
 		}
 	}
 	tag := sf.Tag
@@ -251,10 +256,15 @@ func jsonValue(where string, t reflect.Type, name, raw string) string {
 	k := kindOf(t)
 	if k == kindSlice {
 		if strings.HasPrefix(raw, "[") {
-			panic(fmt.Errorf("rally: invalid %s %s on %s: list values are comma-separated", name, raw, where))
+			panic(fmt.Errorf("rally: invalid %s %s on %s: not a comma-separated list", name, raw, where))
 		}
 		k = kindOf(deref(t.Elem()))
 		items := splitCSV(raw)
+		for _, item := range items {
+			if item == "" || strings.TrimSpace(item) != item {
+				panic(fmt.Errorf("rally: list item %q of the %s of %s is empty or has spaces around it", item, name, where))
+			}
+		}
 		if k == kindString || k == kindText {
 			for i, item := range items {
 				items[i] = jsonQuote(item)
@@ -265,7 +275,7 @@ func jsonValue(where string, t reflect.Type, name, raw string) string {
 		raw = jsonQuote(raw)
 	}
 	if k == kindSlice || k == kindMap || k == kindStruct {
-		panic(fmt.Errorf("rally: %s is not supported on %s: only on strings, numbers, booleans and their slices", name, where))
+		panic(fmt.Errorf("rally: the %s tag is not supported on %s", name, where))
 	}
 	return raw
 }
@@ -286,13 +296,13 @@ var (
 )
 
 func checkTags(where string, tag reflect.StructTag, allowed []string) {
-	for _, name := range tagNames(tag) {
+	for _, name := range tagNames(where, tag) {
 		if slices.Contains(knownTags, name) {
 			if !slices.Contains(allowed, name) {
 				panic(fmt.Errorf("rally: the %s tag has no effect on %s", name, where))
 			}
 			if v := tag.Get(name); name == "uniqueItems" && v != "true" {
-				panic(fmt.Errorf("rally: invalid uniqueItems tag %q on %s: expected true, or no tag", v, where))
+				panic(fmt.Errorf("rally: invalid uniqueItems tag %q on %s", v, where))
 			}
 			continue
 		}
@@ -300,22 +310,21 @@ func checkTags(where string, tag reflect.StructTag, allowed []string) {
 	}
 }
 
-func tagNames(tag reflect.StructTag) []string {
+func tagNames(where string, tag reflect.StructTag) []string {
 	var names []string
-	for tag != "" {
-		i := 0
-		for i < len(tag) && tag[i] == ' ' {
-			i++
+	for {
+		tag = reflect.StructTag(strings.TrimLeft(string(tag), " "))
+		if tag == "" {
+			return names
 		}
-		tag = tag[i:]
-		i = 0
+		i := 0
 		for i < len(tag) && tag[i] > ' ' && tag[i] != ':' && tag[i] != '"' && tag[i] != 0x7f {
 			i++
 		}
 		if i == 0 || i+1 >= len(tag) || tag[i] != ':' || tag[i+1] != '"' {
-			break
+			panic(fmt.Errorf("rally: malformed struct tag on %s at %s", where, tag))
 		}
-		names = append(names, string(tag[:i]))
+		name := string(tag[:i])
 		tag = tag[i+1:]
 		i = 1
 		for i < len(tag) && tag[i] != '"' {
@@ -325,9 +334,12 @@ func tagNames(tag reflect.StructTag) []string {
 			i++
 		}
 		if i >= len(tag) {
-			break
+			panic(fmt.Errorf("rally: malformed struct tag on %s: the value of %s is not closed", where, name))
 		}
+		if slices.Contains(names, name) {
+			panic(fmt.Errorf("rally: the %s tag is written twice on %s", name, where))
+		}
+		names = append(names, name)
 		tag = tag[i+1:]
 	}
-	return names
 }

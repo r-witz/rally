@@ -42,7 +42,7 @@ func TestErrors(t *testing.T) {
 		{"/plain", 404, `{"title":"Not Found","status":404,"code":"noSuchThing"}`, ""},
 		{"/internal", 500, internalError, "hunter2"},
 		{"/undeclared", 500, internalError, "undeclared error"},
-		{"/rally", 400, `{"title":"Bad Request","status":400,"code":"bad"}`, ""},
+		{"/rally", 500, internalError, "undeclared error"},
 	} {
 		logs.Reset()
 		w := do(api, http.MethodGet, c.target, "")
@@ -95,3 +95,16 @@ func TestErrorDetailText(t *testing.T) {
 }
 
 var errNotFound = Error(404, "noSuchThing")
+
+func TestUndeclaredCodes(t *testing.T) {
+	logs := captureLogs(t)
+	api := newAPI()
+	api.Group().Route(http.MethodGet, "/a", returns(struct{}{}, Error(http.StatusBadRequest, "mine")))
+	api.Group().Route(http.MethodGet, "/b", returns(struct{}{}, Error(http.StatusNotFound, "other"))).Errors(Error(http.StatusNotFound, "declared"))
+	for _, target := range []string{"/a", "/b"} {
+		if w := do(api, http.MethodGet, target, ""); w.Code != http.StatusInternalServerError {
+			t.Errorf("%s: %d", target, w.Code)
+		}
+	}
+	_ = logs
+}
